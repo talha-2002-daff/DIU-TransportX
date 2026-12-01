@@ -1,6 +1,6 @@
 
 import { useEffect, useRef, useState } from "react";
-import { Html5Qrcode } from "html5-qrcode";
+import { Html5Qrcode } from "html5-qrcode"; //class from the external library-camera access and detect the QR
 
 function QrScanner({ onScan, onClose }) {
     const scannerRef = useRef(null);
@@ -19,7 +19,7 @@ function QrScanner({ onScan, onClose }) {
                 setLoading(true);
                 setError("");
 
-                const cameras = await Html5Qrcode.getCameras();
+                const cameras = await Html5Qrcode.getCameras(); // requesting for the came access
 
                 if (!cameras || cameras.length === 0) {
                     throw new Error("No camera was found on this device.");
