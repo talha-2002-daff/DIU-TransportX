@@ -363,7 +363,7 @@ async function updateBus(req, res, next) {
             "busNumber",
             "busName",
             "destination",
-            "pickupPoints",
+            "pickupPoints", // currently this fiel is blanked
             "departureTime",
             "totalSeats"
         ];

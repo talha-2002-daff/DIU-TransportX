@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { apiRequest } from "../../services/api.js";
 import "../../styles/register.css";
@@ -82,29 +81,51 @@ function Register({ onRegister, onNavigateToLogin }) {
         <main className="register-page">
             <section className="register-image">
                 <img
-                    src="/images/Background.jpg"
+                    src="/images/Background.png"
                     alt="DIU campus transport bus"
                 />
 
                 <div className="register-image-overlay">
-                    <h2>Travel Smarter with DIU TransportX</h2>
-                    <p>Your campus journey starts here.</p>
+                    <div className="hero-content">
+                        <span className="hero-eyebrow">WELCOME TO</span>
+                        <h2>Travel smarter with DIU TransportX</h2>
+                        <p>
+                            A Smart Transportation System for a Smarter Campus.
+                        </p>
+                    </div>
                 </div>
             </section>
 
+            <header className="auth-navbar">
+                <a className="auth-brand" href="/" aria-label="DIU TransportX">
+                    <img
+                        src="/images/transportx-logo.png"
+                        alt="DIU TransportX"
+                    />
+                </a>
+
+                <nav className="auth-nav-actions" aria-label="Authentication">
+                    <span className="auth-nav-label">Already a member?</span>
+                    <button
+                        type="button"
+                        className="auth-nav-button"
+                        onClick={onNavigateToLogin}
+                    >
+                        Sign In
+                    </button>
+                </nav>
+            </header>
+
             <section className="register-form-section">
-                <form
-                    className="register-card"
-                    onSubmit={handleRegister}
-                >
-                    <div className="register-logo">T</div>
-
-                    <h1>Create your account</h1>
-
-                    <p className="register-description">
-                        Join DIU TransportX to access your student transport
-                        information.
-                    </p>
+                <form className="register-card" onSubmit={handleRegister}>
+                    <div className="register-card-heading">
+                        <span className="register-card-eyebrow">JOIN THE JOURNEY</span>
+                        <h1>Create your account</h1>
+                        <p className="register-description">
+                            Join DIU TransportX to access your student transport
+                            information.
+                        </p>
+                    </div>
 
                     <label htmlFor="name">Full name</label>
                     <input
@@ -231,6 +252,7 @@ function Register({ onRegister, onNavigateToLogin }) {
                     )}
 
                     <button
+                        className="register-submit"
                         type="submit"
                         disabled={
                             loading ||

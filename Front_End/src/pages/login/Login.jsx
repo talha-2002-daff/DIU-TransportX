@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { loginUser } from "../../services/authService.js";
 import "../../styles/login.css";
@@ -29,25 +28,50 @@ function Login({ onLogin, onNavigateToRegister }) {
         <main className="login-page">
             <section className="login-image">
                 <img
-                    src="/images/Background.jpg"
+                    src="/images/Background.png"
                     alt="DIU campus transport bus"
                 />
 
                 <div className="login-image-overlay">
-                    <h2>DIU TransportX</h2>
-                    <p>Find your bus. Travel smarter.</p>
+                    <div className="hero-content">
+                        <span className="hero-eyebrow">WELCOME TO</span>
+                        <h2>Travel smarter with DIU TransportX</h2>
+                        <p>
+                            A Smart Transportation System for a Smarter Campus.
+                        </p>
+                    </div>
                 </div>
             </section>
 
+            <header className="auth-navbar">
+                <a className="auth-brand" href="/" aria-label="DIU TransportX">
+                    <img
+                        src="/images/transportx-logo.png"
+                        alt="DIU TransportX"
+                    />
+                </a>
+
+                <nav className="auth-nav-actions" aria-label="Authentication">
+                    <span className="auth-nav-label">New to TransportX?</span>
+                    <button
+                        type="button"
+                        className="auth-nav-button"
+                        onClick={onNavigateToRegister}
+                    >
+                        Sign Up
+                    </button>
+                </nav>
+            </header>
+
             <section className="login-form-section">
                 <form className="login-card" onSubmit={handleLogin}>
-                    <div className="login-logo">T</div>
-
-                    <h1>DIU TransportX</h1>
-
-                    <p className="login-description">
-                        Sign in to find your bus and travel smarter.
-                    </p>
+                    <div className="login-card-heading">
+                        <span className="login-card-eyebrow">YOUR JOURNEY STARTS HERE</span>
+                        <h1>Welcome back</h1>
+                        <p className="login-description">
+                            Sign in to find your bus and travel smarter.
+                        </p>
+                    </div>
 
                     <label htmlFor="email">Email address</label>
                     <input
@@ -81,7 +105,11 @@ function Login({ onLogin, onNavigateToRegister }) {
                         </p>
                     )}
 
-                    <button type="submit" disabled={loading}>
+                    <button
+                        className="login-submit"
+                        type="submit"
+                        disabled={loading}
+                    >
                         {loading ? "Signing in..." : "Sign In"}
                     </button>
 
@@ -92,7 +120,7 @@ function Login({ onLogin, onNavigateToRegister }) {
                             className="login-link"
                             onClick={onNavigateToRegister}
                         >
-                            Register
+                            Create an account
                         </button>
                     </p>
                 </form>

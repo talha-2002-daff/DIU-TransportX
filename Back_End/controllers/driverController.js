@@ -85,7 +85,7 @@ async function updateBusLocation(req, res, next) {
         if (typeof mapLocation.isLocationSharing !== "boolean") {
             return res.status(400).json({
                 success: false,
-                message: "Location sharing status is required."
+                message: "Location sharing status is required." // the location sharing status have to changen from the current status
             });
         }
 
@@ -123,7 +123,7 @@ async function updateBusLocation(req, res, next) {
         }
 
         const latitude = Number(mapLocation.latitude);
-        const longitude = Number(mapLocation.longitude);
+        const longitude = Number(mapLocation.longitude); // checking the map attributed from the the coming from the dashboard of the driver
         const status = mapLocation.status;
         const direction = mapLocation.direction;
 

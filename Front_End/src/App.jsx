@@ -1,7 +1,7 @@
-
 import { useEffect, useState } from "react";
 import "./App.css";
 
+import LandingPage from "./pages/home/LandingPage.jsx";
 import Login from "./pages/login/Login.jsx";
 import Register from "./pages/register/Register.jsx";
 import StudentDashboard from "./pages/student/StudentDashboard.jsx";
@@ -14,7 +14,7 @@ import { apiRequest } from "./services/api.js";
 
 function App() {
     const [user, setUser] = useState(null);
-    const [authPage, setAuthPage] = useState("login");
+    const [authPage, setAuthPage] = useState("home");
     const [loading, setLoading] = useState(true);
 
     useEffect(function () {
@@ -74,7 +74,7 @@ function App() {
             localStorage.removeItem("token");
 
             setUser(null);
-            setAuthPage("login");
+            setAuthPage("home");
         }
     }
 
@@ -87,6 +87,20 @@ function App() {
     }
 
     if (!user) {
+        if (authPage === "login") {
+            return (
+                <Login
+                    onLogin={handleLogin}
+                    onNavigateToRegister={function () {
+                        setAuthPage("register");
+                    }}
+                    onNavigateToHome={function () {
+                        setAuthPage("home");
+                    }}
+                />
+            );
+        }
+
         if (authPage === "register") {
             return (
                 <Register
@@ -94,13 +108,18 @@ function App() {
                     onNavigateToLogin={function () {
                         setAuthPage("login");
                     }}
+                    onNavigateToHome={function () {
+                        setAuthPage("home");
+                    }}
                 />
             );
         }
 
         return (
-            <Login
-                onLogin={handleLogin}
+            <LandingPage
+                onNavigateToLogin={function () {
+                    setAuthPage("login");
+                }}
                 onNavigateToRegister={function () {
                     setAuthPage("register");
                 }}
