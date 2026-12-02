@@ -55,6 +55,23 @@ function convertToBackendTime(time) {
     return String(hours).padStart(2, "0") + ":" + minutes + " " + period;
 }
 
+function getTodayInBangladesh() {
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Dhaka",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(new Date());
+}
+
+function formatTripStatus(status) {
+    return String(status || "")
+        .replaceAll("_", " ")
+        .replace(/\b\w/g, function (character) {
+            return character.toUpperCase();
+        });
+}
+
 function createEmptyBusForm() {
     return {
         busNumber: "",
@@ -113,6 +130,12 @@ function AdminDashboard() {
     const [qrData, setQrData] = useState(null);
     const [loadingQrBusId, setLoadingQrBusId] = useState(null);
 
+    const [tripDate, setTripDate] = useState(getTodayInBangladesh);
+    const [dailyTrips, setDailyTrips] = useState([]);
+    const [loadingTrips, setLoadingTrips] = useState(false);
+    const [generatingTrips, setGeneratingTrips] = useState(false);
+    const [tripGenerationResult, setTripGenerationResult] = useState(null);
+
     async function loadDashboardData() {
         setLoading(true);
         setError("");
@@ -153,8 +176,72 @@ function AdminDashboard() {
         }
     }
 
+    async function loadDailyTrips(date) {
+        if (!date) {
+            return;
+        }
+
+        setLoadingTrips(true);
+        setError("");
+
+        try {
+            const result = await apiRequest(
+                "/trips?travelDate=" + encodeURIComponent(date)
+            );
+
+            setDailyTrips(result.trips || []);
+        } catch (requestError) {
+            setError(
+                requestError.message || "Failed to load daily trips"
+            );
+            setDailyTrips([]);
+        } finally {
+            setLoadingTrips(false);
+        }
+    }
+
+    async function handleGenerateDailyTrips() {
+        if (!tripDate) {
+            setError("Please select a travel date.");
+            setMessage("");
+            return;
+        }
+
+        setGeneratingTrips(true);
+        setMessage("");
+        setError("");
+        setTripGenerationResult(null);
+
+        try {
+            const result = await apiRequest("/trips/generate", {
+                method: "POST",
+                body: JSON.stringify({
+                    travelDate: tripDate
+                })
+            });
+
+            setTripGenerationResult(result);
+
+            setMessage(
+                result.message || "Daily trips generated successfully."
+            );
+
+            await loadDailyTrips(tripDate);
+        } catch (requestError) {
+            setError(
+                requestError.message || "Failed to generate daily trips"
+            );
+        } finally {
+            setGeneratingTrips(false);
+        }
+    }
+
     useEffect(function () {
         loadDashboardData();
+    }, []);
+
+    useEffect(function () {
+        loadDailyTrips(tripDate);
     }, []);
 
     function handleStudentEligibilityChange(studentId, field, value) {
@@ -528,7 +615,8 @@ function AdminDashboard() {
             await loadDashboardData();
         } catch (requestError) {
             setError(
-                requestError.message || "Failed to create faculty account"
+                requestError.message ||
+                "Failed to create faculty account"
             );
         } finally {
             setCreatingFaculty(false);
@@ -644,7 +732,10 @@ function AdminDashboard() {
                 <button
                     type="button"
                     className="admin-edit-button"
-                    onClick={loadDashboardData}
+                    onClick={function () {
+                        loadDashboardData();
+                        loadDailyTrips(tripDate);
+                    }}
                 >
                     Refresh Data
                 </button>
@@ -942,6 +1033,145 @@ function AdminDashboard() {
             </section>
 
             <RouteScheduleManagement buses={buses} />
+
+            <section className="panel">
+                <div className="section-heading">
+                    <div>
+                        <h2>Daily Trip Management</h2>
+                        <p>
+                            Generate trips from active schedules and view the
+                            trips assigned to buses for a selected date.
+                        </p>
+                    </div>
+                </div>
+
+                <div className="admin-form-grid">
+                    <div className="admin-form-field">
+                        <label htmlFor="tripDate">Travel Date</label>
+                        <input
+                            id="tripDate"
+                            type="date"
+                            value={tripDate}
+                            onChange={function (event) {
+                                setTripDate(event.target.value);
+                                setTripGenerationResult(null);
+                                setDailyTrips([]);
+                            }}
+                        />
+                    </div>
+                </div>
+
+                <div className="admin-form-actions">
+                    <button
+                        type="button"
+                        className="admin-primary-button"
+                        onClick={handleGenerateDailyTrips}
+                        disabled={generatingTrips || !tripDate}
+                    >
+                        {generatingTrips
+                            ? "Generating Trips..."
+                            : "Generate Daily Trips"}
+                    </button>
+
+                    <button
+                        type="button"
+                        className="admin-edit-button"
+                        onClick={function () {
+                            loadDailyTrips(tripDate);
+                        }}
+                        disabled={loadingTrips || !tripDate}
+                    >
+                        {loadingTrips ? "Loading..." : "View Trips"}
+                    </button>
+                </div>
+
+                {tripGenerationResult && (
+                    <section className="stats-grid">
+                        <article className="stat-card">
+                            <p>Created Trips</p>
+                            <h2>
+                                {tripGenerationResult.createdCount ?? 0}
+                            </h2>
+                        </article>
+
+                        <article className="stat-card">
+                            <p>Skipped Trips</p>
+                            <h2>
+                                {tripGenerationResult.skippedCount ?? 0}
+                            </h2>
+                        </article>
+                    </section>
+                )}
+
+                <div className="section-heading">
+                    <div>
+                        <h3>Generated Trips</h3>
+                        <p>
+                            {dailyTrips.length} trips for {tripDate}
+                        </p>
+                    </div>
+                </div>
+
+                {loadingTrips ? (
+                    <p>Loading trips...</p>
+                ) : dailyTrips.length === 0 ? (
+                    <p>
+                        No trips found for this date. Generate trips from active
+                        schedules or check the schedule configuration.
+                    </p>
+                ) : (
+                    <div className="table-wrapper">
+                        <table className="admin-table">
+                            <thead>
+                                <tr>
+                                    <th>Route</th>
+                                    <th>Bus</th>
+                                    <th>Departure</th>
+                                    <th>Direction</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+                                {dailyTrips.map(function (trip) {
+                                    return (
+                                        <tr key={trip._id}>
+                                            <td>
+                                                <strong>
+                                                    {trip.route?.routeNumber || "—"}
+                                                </strong>
+                                                <p>
+                                                    {trip.route?.routeName || "Unnamed route"}
+                                                </p>
+                                            </td>
+
+                                            <td>
+                                                {trip.bus?.busNumber || "—"}
+                                            </td>
+
+                                            <td>{trip.departureTime}</td>
+
+                                            <td>
+                                                {trip.direction === "to_diu"
+                                                    ? "To DIU"
+                                                    : trip.direction === "from_diu"
+                                                        ? "From DIU"
+                                                        : trip.direction}
+                                            </td>
+
+                                            <td>
+                                                <span className="status-badge active">
+                                                    {formatTripStatus(trip.status)}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
 
             <section className="panel admin-form-panel">
                 <div className="section-heading">

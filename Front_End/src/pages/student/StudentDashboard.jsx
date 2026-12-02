@@ -15,6 +15,12 @@ function StudentDashboard({ user, onLogout }) {
     const [destination, setDestination] = useState("");
     const [selectedBus, setSelectedBus] = useState(null);
 
+    const [schedules, setSchedules] = useState([]);
+    const [scheduleLoading, setScheduleLoading] = useState(true);
+    const [scheduleError, setScheduleError] = useState("");
+    const [scheduleDirectionFilter, setScheduleDirectionFilter] = useState("all");
+    const [scheduleDayFilter, setScheduleDayFilter] = useState("all");
+
     const [isScannerOpen, setIsScannerOpen] = useState(false);
     const [scannedToken, setScannedToken] = useState("");
     const [scanMessage, setScanMessage] = useState("");
@@ -104,6 +110,23 @@ function StudentDashboard({ user, onLogout }) {
         }
     }
 
+    async function loadSchedules() {
+        try {
+            setScheduleLoading(true);
+            setScheduleError("");
+
+            const result = await apiRequest("/schedules");
+
+            setSchedules(result.schedules || []);
+        } catch (requestError) {
+            setScheduleError(
+                requestError.message || "Unable to load transport schedules."
+            );
+        } finally {
+            setScheduleLoading(false);
+        }
+    }
+
     useEffect(function () {
         loadBuses(true);
 
@@ -114,6 +137,10 @@ function StudentDashboard({ user, onLogout }) {
         return function () {
             clearInterval(interval);
         };
+    }, []);
+
+    useEffect(function () {
+        loadSchedules();
     }, []);
 
     function matchesDestination(bus) {
@@ -146,6 +173,22 @@ function StudentDashboard({ user, onLogout }) {
             getBusPoints(bus).some(function (point) {
                 return String(point).toLowerCase().includes(text);
             })
+        );
+    });
+
+    const filteredSchedules = schedules.filter(function (schedule) {
+        const matchesDirection =
+            scheduleDirectionFilter === "all" ||
+            schedule.direction === scheduleDirectionFilter;
+
+        const matchesDay =
+            scheduleDayFilter === "all" ||
+            schedule.dayType === scheduleDayFilter;
+
+        return (
+            schedule.isActive !== false &&
+            matchesDirection &&
+            matchesDay
         );
     });
 
@@ -197,6 +240,10 @@ function StudentDashboard({ user, onLogout }) {
         await loadBuses(true);
     }
 
+    async function refreshSchedules() {
+        await loadSchedules();
+    }
+
     function clearFilters() {
         setDestination("");
         setSearch("");
@@ -246,6 +293,42 @@ function StudentDashboard({ user, onLogout }) {
         }
 
         return new Date(updatedAt).toLocaleString();
+    }
+
+    function formatScheduleTime(time) {
+        if (!time) {
+            return "Not specified";
+        }
+
+        const parts = time.split(":");
+
+        if (parts.length !== 2) {
+            return time;
+        }
+
+        const hours = Number(parts[0]);
+        const minutes = parts[1];
+
+        if (!Number.isInteger(hours) || hours < 0 || hours > 23) {
+            return time;
+        }
+
+        const period = hours >= 12 ? "PM" : "AM";
+        const formattedHour = hours % 12 || 12;
+
+        return `${formattedHour}:${minutes} ${period}`;
+    }
+
+    function getScheduleDirection(direction) {
+        if (direction === "to_diu") {
+            return "Home to DIU";
+        }
+
+        if (direction === "from_diu") {
+            return "DIU to Home";
+        }
+
+        return "Not specified";
     }
 
     const handleQrScan = useCallback(async function (decodedText) {
@@ -471,6 +554,192 @@ function StudentDashboard({ user, onLogout }) {
                     )}
                 </section>
             )}
+
+            <section className="dashboard-buses">
+                <div className="dashboard-section-heading">
+                    <div>
+                        <h2>Available Transport Schedules</h2>
+                        <p>
+                            View departure times and the buses assigned to
+                            each route.
+                        </p>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={refreshSchedules}
+                        disabled={scheduleLoading}
+                    >
+                        {scheduleLoading ? "Loading..." : "Refresh schedules"}
+                    </button>
+                </div>
+
+                <div className="dashboard-route-filters">
+                    <label>
+                        Direction
+                        <select
+                            value={scheduleDirectionFilter}
+                            onChange={function (event) {
+                                setScheduleDirectionFilter(event.target.value);
+                            }}
+                        >
+                            <option value="all">All directions</option>
+                            <option value="to_diu">Home to DIU</option>
+                            <option value="from_diu">DIU to Home</option>
+                        </select>
+                    </label>
+
+                    <label>
+                        Day
+                        <select
+                            value={scheduleDayFilter}
+                            onChange={function (event) {
+                                setScheduleDayFilter(event.target.value);
+                            }}
+                        >
+                            <option value="all">All days</option>
+                            <option value="regular">Regular days</option>
+                            <option value="friday">Friday</option>
+                        </select>
+                    </label>
+                </div>
+
+                {scheduleLoading && (
+                    <p className="dashboard-message">
+                        Loading transport schedules...
+                    </p>
+                )}
+
+                {!scheduleLoading && scheduleError && (
+                    <div className="dashboard-error" role="alert">
+                        <p>{scheduleError}</p>
+                        <button
+                            type="button"
+                            onClick={refreshSchedules}
+                        >
+                            Try again
+                        </button>
+                    </div>
+                )}
+
+                {!scheduleLoading &&
+                    !scheduleError &&
+                    filteredSchedules.length === 0 && (
+                        <p className="dashboard-message">
+                            No schedules are available for the selected
+                            filters.
+                        </p>
+                    )}
+
+                {!scheduleLoading &&
+                    !scheduleError &&
+                    filteredSchedules.length > 0 && (
+                        <div className="dashboard-bus-grid">
+                            {filteredSchedules.map(function (schedule) {
+                                const route = schedule.route || {};
+                                const bus = schedule.bus || {};
+                                const routeDetails = Array.isArray(
+                                    route.routeDetails
+                                )
+                                    ? route.routeDetails
+                                    : [];
+
+                                return (
+                                    <article
+                                        className="dashboard-bus-card"
+                                        key={schedule._id}
+                                    >
+                                        <div className="dashboard-bus-card-top">
+                                            <div>
+                                                <span className="dashboard-bus-label">
+                                                    {route.routeNumber || "ROUTE"}
+                                                </span>
+                                                <h3>
+                                                    {route.routeName ||
+                                                        "Unnamed route"}
+                                                </h3>
+                                            </div>
+
+                                            <span className="dashboard-status available">
+                                                Active
+                                            </span>
+                                        </div>
+
+                                        <div className="dashboard-bus-details">
+                                            <p>
+                                                <strong>Direction</strong>
+                                                <span>
+                                                    {getScheduleDirection(
+                                                        schedule.direction
+                                                    )}
+                                                </span>
+                                            </p>
+
+                                            <p>
+                                                <strong>Departure</strong>
+                                                <span>
+                                                    {formatScheduleTime(
+                                                        schedule.departureTime
+                                                    )}
+                                                </span>
+                                            </p>
+
+                                            <p>
+                                                <strong>Day</strong>
+                                                <span>
+                                                    {schedule.dayType === "friday"
+                                                        ? "Friday"
+                                                        : "Regular days"}
+                                                </span>
+                                            </p>
+
+                                            <p>
+                                                <strong>Assigned bus</strong>
+                                                <span>
+                                                    {bus.busNumber
+                                                        ? `Bus ${bus.busNumber}`
+                                                        : "Not specified"}
+                                                </span>
+                                            </p>
+
+                                            <p>
+                                                <strong>Bus name</strong>
+                                                <span>
+                                                    {bus.busName ||
+                                                        "Not specified"}
+                                                </span>
+                                            </p>
+                                        </div>
+
+                                        <div className="dashboard-bus-extra">
+                                            <p>
+                                                <strong>Route details:</strong>
+                                            </p>
+
+                                            {routeDetails.length > 0 ? (
+                                                <ol>
+                                                    {routeDetails.map(
+                                                        function (point, index) {
+                                                            return (
+                                                                <li key={`${schedule._id}-${index}`}>
+                                                                    {point}
+                                                                </li>
+                                                            );
+                                                        }
+                                                    )}
+                                                </ol>
+                                            ) : (
+                                                <p>
+                                                    Route details not available.
+                                                </p>
+                                            )}
+                                        </div>
+                                    </article>
+                                );
+                            })}
+                        </div>
+                    )}
+            </section>
 
             <section className="dashboard-stats">
                 <article className="dashboard-stat">

@@ -16,6 +16,8 @@ const destinationRoutes = require("./routers/destinationRoutes");
 const adminRoutes = require("./routers/adminRoutes");
 const routeRoutes = require("./routers/routeRoutes");
 const scheduleRoutes = require("./routers/scheduleRoutes");
+const facultyReservationRoutes = require("./routers/facultyReservationRoutes");
+const tripRoutes = require("./routers/tripRoutes");
 
 const app = express();
 
@@ -38,6 +40,8 @@ app.use("/api/destinations", destinationRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/routes", routeRoutes);
 app.use("/api/schedules", scheduleRoutes);
+app.use("/api/faculty-reservations", facultyReservationRoutes);
+app.use("/api/trips", tripRoutes);
 
 app.use(function (req, res) {
     res.status(404).json({
