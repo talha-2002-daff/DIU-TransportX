@@ -27,10 +27,10 @@ const busSchema = new mongoose.Schema(
             ref: "Destination",
             default: null
         },
-        qrToken: {            //crypto	Node.js built-in module for generating secure random values
+        qrToken: {
             type: String,
             unique: true,
-            sparse: true,  //MongoDB allows older bus documents without a token while enforcing uniqueness for existing values.
+            sparse: true,
             select: false
         },
         pickupPoints: {
@@ -144,10 +144,9 @@ const busSchema = new mongoose.Schema(
     }
 );
 
-busSchema.pre("validate", function () {  //when a new bus is created first oif all it checks whether there is exixting token or not
-                                             //This is not the QR image. It is the secret information that will be encoded inside the QR image.
+busSchema.pre("validate", function () {
     if (!this.qrToken) {
-        this.qrToken = crypto.randomBytes(32).toString("hex");  //crypto.randomBytes(32) generates 32 random bytes, and .toString("hex") converts them into a hexadecimal string.
+        this.qrToken = crypto.randomBytes(32).toString("hex");
     }
 });
 

@@ -1,3 +1,4 @@
+
 const dotenv = require("dotenv");
 
 dotenv.config();
@@ -13,6 +14,8 @@ const dashboardRoutes = require("./routers/dashboardRoutes");
 const busRoutes = require("./routers/busRoutes");
 const destinationRoutes = require("./routers/destinationRoutes");
 const adminRoutes = require("./routers/adminRoutes");
+const routeRoutes = require("./routers/routeRoutes");
+const scheduleRoutes = require("./routers/scheduleRoutes");
 
 const app = express();
 
@@ -33,6 +36,8 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/buses", busRoutes);
 app.use("/api/destinations", destinationRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/routes", routeRoutes);
+app.use("/api/schedules", scheduleRoutes);
 
 app.use(function (req, res) {
     res.status(404).json({
