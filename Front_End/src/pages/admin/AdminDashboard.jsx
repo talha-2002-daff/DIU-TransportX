@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "../../services/api.js";
+import RouteScheduleManagement from "../../components/dashboard/RouteScheduleManagement.jsx";
 import "../../styles/dashboard.css";
 import "../../styles/admin.css";
 import "../../styles/qr.css";
@@ -109,7 +110,7 @@ function AdminDashboard() {
     const [driverForm, setDriverForm] = useState(createEmptyDriverForm);
     const [facultyForm, setFacultyForm] = useState(createEmptyFacultyForm);
 
-    const [qrData, setQrData] = useState(null); //use state for setting the qr data
+    const [qrData, setQrData] = useState(null);
     const [loadingQrBusId, setLoadingQrBusId] = useState(null);
 
     async function loadDashboardData() {
@@ -173,7 +174,7 @@ function AdminDashboard() {
 
         if (!draft || !draft.semester.trim()) {
             setError(
-                "Please enter the semester before updating student eligibility." // student eligibity is cheking for the bus
+                "Please enter the semester before updating student eligibility."
             );
             setMessage("");
             return;
@@ -390,7 +391,7 @@ function AdminDashboard() {
         });
     }
 
-    async function handleGenerateQr(bus) { // handling the qr code generastion
+    async function handleGenerateQr(bus) {
         setLoadingQrBusId(bus._id);
         setMessage("");
         setError("");
@@ -402,7 +403,7 @@ function AdminDashboard() {
 
             setQrData({
                 busNumber: result.busNumber,
-                qrCode: result.qrCode  // image data is strong here
+                qrCode: result.qrCode
             });
 
             setMessage(
@@ -634,8 +635,9 @@ function AdminDashboard() {
                     </p>
                     <h1>Admin Dashboard</h1>
                     <p>
-                        Manage students, transport eligibility, buses, drivers,
-                        faculty accounts, destinations, and transport assignments.
+                        Manage students, transport eligibility, routes,
+                        schedules, buses, drivers, faculty accounts,
+                        destinations, and transport assignments.
                     </p>
                 </div>
 
@@ -938,6 +940,8 @@ function AdminDashboard() {
                     </div>
                 )}
             </section>
+
+            <RouteScheduleManagement buses={buses} />
 
             <section className="panel admin-form-panel">
                 <div className="section-heading">
