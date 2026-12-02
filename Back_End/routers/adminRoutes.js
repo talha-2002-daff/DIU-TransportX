@@ -1,3 +1,4 @@
+
 const express = require("express");
 const router = express.Router();
 
@@ -8,6 +9,12 @@ const {
     getAllStudents,
     updateStudentEligibility
 } = require("../controllers/studentEligibilityController");
+
+const {
+    getBoardingRecords,
+    getBusOccupancy,
+    getAdminStatistics
+} = require("../controllers/boardingReportController");
 
 router.get(
     "/students",
@@ -20,7 +27,28 @@ router.patch(
     "/students/:id/transport-eligibility",
     authMiddleware,
     roleMiddleware("admin"),
-    updateStudentEligibility 
+    updateStudentEligibility
+);
+
+router.get(
+    "/boarding-records",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getBoardingRecords
+);
+
+router.get(
+    "/bus-occupancy",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getBusOccupancy
+);
+
+router.get(
+    "/statistics",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getAdminStatistics
 );
 
 module.exports = router;

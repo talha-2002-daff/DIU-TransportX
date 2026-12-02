@@ -6,39 +6,26 @@ import "../../styles/admin.css";
 import "../../styles/qr.css";
 
 function convertToTimeInput(time) {
-    if (!time) {
-        return "16:20";
-    }
+    if (!time) return "16:20";
 
     const match = time.match(/^(\d{1,2}):(\d{2})\s?(AM|PM)$/i);
 
     if (!match) {
-        if (/^\d{2}:\d{2}$/.test(time)) {
-            return time;
-        }
-
-        return "16:20";
+        return /^\d{2}:\d{2}$/.test(time) ? time : "16:20";
     }
 
     let hours = Number(match[1]);
     const minutes = match[2];
     const period = match[3].toUpperCase();
 
-    if (period === "PM" && hours !== 12) {
-        hours += 12;
-    }
-
-    if (period === "AM" && hours === 12) {
-        hours = 0;
-    }
+    if (period === "PM" && hours !== 12) hours += 12;
+    if (period === "AM" && hours === 12) hours = 0;
 
     return String(hours).padStart(2, "0") + ":" + minutes;
 }
 
 function convertToBackendTime(time) {
-    if (!time) {
-        return "";
-    }
+    if (!time) return "";
 
     const parts = time.split(":");
     let hours = Number(parts[0]);
@@ -46,12 +33,15 @@ function convertToBackendTime(time) {
     const period = hours >= 12 ? "PM" : "AM";
 
     hours = hours % 12;
-
-    if (hours === 0) {
-        hours = 12;
-    }
+    if (hours === 0) hours = 12;
 
     return String(hours).padStart(2, "0") + ":" + minutes + " " + period;
+}
+
+function getTodayDate() {
+    return new Date().toLocaleDateString("en-CA", {
+        timeZone: "Asia/Dhaka"
+    });
 }
 
 function createEmptyBusForm() {
@@ -66,19 +56,11 @@ function createEmptyBusForm() {
 }
 
 function createEmptyDriverForm() {
-    return {
-        name: "",
-        email: "",
-        password: ""
-    };
+    return { name: "", email: "", password: "" };
 }
 
 function createEmptyFacultyForm() {
-    return {
-        name: "",
-        email: "",
-        password: ""
-    };
+    return { name: "", email: "", password: "" };
 }
 
 function AdminDashboard() {
@@ -91,6 +73,13 @@ function AdminDashboard() {
     const [studentEligibilityDrafts, setStudentEligibilityDrafts] = useState({});
     const [savingStudentId, setSavingStudentId] = useState(null);
 
+    const [boardingRecords, setBoardingRecords] = useState([]);
+    const [busOccupancy, setBusOccupancy] = useState([]);
+    const [adminStatistics, setAdminStatistics] = useState(null);
+    const [reportDate, setReportDate] = useState(getTodayDate);
+    const [loadingReports, setLoadingReports] = useState(false);
+    const [recordSearch, setRecordSearch] = useState("");
+
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [creatingDriver, setCreatingDriver] = useState(false);
@@ -102,15 +91,34 @@ function AdminDashboard() {
 
     const [editingBusId, setEditingBusId] = useState(null);
     const [assignments, setAssignments] = useState({});
-
     const [destinationName, setDestinationName] = useState("");
 
     const [form, setForm] = useState(createEmptyBusForm);
     const [driverForm, setDriverForm] = useState(createEmptyDriverForm);
     const [facultyForm, setFacultyForm] = useState(createEmptyFacultyForm);
 
-    const [qrData, setQrData] = useState(null); //use state for setting the qr data
+    const [qrData, setQrData] = useState(null);
     const [loadingQrBusId, setLoadingQrBusId] = useState(null);
+
+    async function loadAdminReports(date) {
+        setLoadingReports(true);
+
+        try {
+            const results = await Promise.all([
+                apiRequest("/admin/boarding-records?date=" + date),
+                apiRequest("/admin/bus-occupancy?date=" + date),
+                apiRequest("/admin/statistics?date=" + date)
+            ]);
+
+            setBoardingRecords(results[0].records || []);
+            setBusOccupancy(results[1].records || []);
+            setAdminStatistics(results[2]);
+        } catch (requestError) {
+            setError(requestError.message || "Failed to load admin reports");
+        } finally {
+            setLoadingReports(false);
+        }
+    }
 
     async function loadDashboardData() {
         setLoading(true);
@@ -143,18 +151,28 @@ function AdminDashboard() {
             });
 
             setStudentEligibilityDrafts(drafts);
+
         } catch (requestError) {
-            setError(
-                requestError.message || "Failed to load dashboard data"
-            );
+            setError(requestError.message || "Failed to load dashboard data");
         } finally {
             setLoading(false);
         }
+
+        await loadAdminReports(reportDate);
     }
 
     useEffect(function () {
         loadDashboardData();
     }, []);
+
+    async function handleReportDateChange(event) {
+        const date = event.target.value;
+        setReportDate(date);
+
+        if (date) {
+            await loadAdminReports(date);
+        }
+    }
 
     function handleStudentEligibilityChange(studentId, field, value) {
         setStudentEligibilityDrafts(function (previousDrafts) {
@@ -172,9 +190,7 @@ function AdminDashboard() {
         const draft = studentEligibilityDrafts[student._id];
 
         if (!draft || !draft.semester.trim()) {
-            setError(
-                "Please enter the semester before updating student eligibility." // student eligibity is cheking for the bus
-            );
+            setError("Please enter the semester before updating student eligibility.");
             setMessage("");
             return;
         }
@@ -185,9 +201,7 @@ function AdminDashboard() {
 
         try {
             const result = await apiRequest(
-                "/admin/students/" +
-                student._id +
-                "/transport-eligibility",
+                "/admin/students/" + student._id + "/transport-eligibility",
                 {
                     method: "PATCH",
                     body: JSON.stringify({
@@ -198,8 +212,7 @@ function AdminDashboard() {
             );
 
             if (result.student) {
-                const updatedEligibility =
-                    result.student.transportEligibility;
+                const updatedEligibility = result.student.transportEligibility;
 
                 setStudents(function (previousStudents) {
                     return previousStudents.map(function (currentStudent) {
@@ -225,14 +238,9 @@ function AdminDashboard() {
                 });
             }
 
-            setMessage(
-                result.message || "Student eligibility updated successfully"
-            );
+            setMessage(result.message || "Student eligibility updated successfully");
         } catch (requestError) {
-            setError(
-                requestError.message ||
-                "Failed to update student eligibility"
-            );
+            setError(requestError.message || "Failed to update student eligibility");
         } finally {
             setSavingStudentId(null);
         }
@@ -242,10 +250,7 @@ function AdminDashboard() {
         const { name, value } = event.target;
 
         setForm(function (previousForm) {
-            return {
-                ...previousForm,
-                [name]: value
-            };
+            return { ...previousForm, [name]: value };
         });
     }
 
@@ -253,10 +258,7 @@ function AdminDashboard() {
         const { name, value } = event.target;
 
         setDriverForm(function (previousForm) {
-            return {
-                ...previousForm,
-                [name]: value
-            };
+            return { ...previousForm, [name]: value };
         });
     }
 
@@ -264,10 +266,7 @@ function AdminDashboard() {
         const { name, value } = event.target;
 
         setFacultyForm(function (previousForm) {
-            return {
-                ...previousForm,
-                [name]: value
-            };
+            return { ...previousForm, [name]: value };
         });
     }
 
@@ -286,22 +285,14 @@ function AdminDashboard() {
         try {
             const result = await apiRequest("/destinations", {
                 method: "POST",
-                body: JSON.stringify({
-                    name: destinationName.trim()
-                })
+                body: JSON.stringify({ name: destinationName.trim() })
             });
 
-            setMessage(
-                result.message || "Destination created successfully"
-            );
-
+            setMessage(result.message || "Destination created successfully");
             setDestinationName("");
-
             await loadDashboardData();
         } catch (requestError) {
-            setError(
-                requestError.message || "Failed to create destination"
-            );
+            setError(requestError.message || "Failed to create destination");
         } finally {
             setCreatingDestination(false);
         }
@@ -323,8 +314,7 @@ function AdminDashboard() {
             busNumber: form.busNumber.trim(),
             busName: form.busName.trim(),
             destination: form.destination,
-            pickupPoints: form.pickupPoints
-                .split(",")
+            pickupPoints: form.pickupPoints.split(",")
                 .map(function (point) {
                     return point.trim();
                 })
@@ -352,9 +342,7 @@ function AdminDashboard() {
 
             setMessage(
                 result.message ||
-                (editingBusId
-                    ? "Bus updated successfully"
-                    : "Bus created successfully")
+                (editingBusId ? "Bus updated successfully" : "Bus created successfully")
             );
 
             resetForm();
@@ -374,9 +362,7 @@ function AdminDashboard() {
         setForm({
             busNumber: bus.busNumber || "",
             busName: bus.busName || "",
-            destination: bus.destination
-                ? bus.destination._id
-                : "",
+            destination: bus.destination ? bus.destination._id : "",
             pickupPoints: Array.isArray(bus.pickupPoints)
                 ? bus.pickupPoints.join(", ")
                 : "",
@@ -384,30 +370,23 @@ function AdminDashboard() {
             totalSeats: String(bus.totalSeats || 40)
         });
 
-        window.scrollTo({
-            top: 0,
-            behavior: "smooth"
-        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    async function handleGenerateQr(bus) { // handling the qr code generastion
+    async function handleGenerateQr(bus) {
         setLoadingQrBusId(bus._id);
         setMessage("");
         setError("");
 
         try {
-            const result = await apiRequest(
-                "/buses/" + bus._id + "/qr"
-            );
+            const result = await apiRequest("/buses/" + bus._id + "/qr");
 
             setQrData({
                 busNumber: result.busNumber,
-                qrCode: result.qrCode  // image data is strong here
+                qrCode: result.qrCode
             });
 
-            setMessage(
-                result.message || "Bus QR code generated successfully"
-            );
+            setMessage(result.message || "Bus QR code generated successfully");
 
             window.setTimeout(function () {
                 const qrPanel = document.getElementById("bus-qr-panel");
@@ -420,9 +399,7 @@ function AdminDashboard() {
                 }
             }, 100);
         } catch (requestError) {
-            setError(
-                requestError.message || "Failed to generate bus QR code"
-            );
+            setError(requestError.message || "Failed to generate bus QR code");
         } finally {
             setLoadingQrBusId(null);
         }
@@ -430,31 +407,22 @@ function AdminDashboard() {
 
     async function handleDeactivateBus(bus) {
         const confirmed = window.confirm(
-            "Are you sure you want to deactivate bus " +
-            bus.busNumber +
-            "?"
+            "Are you sure you want to deactivate bus " + bus.busNumber + "?"
         );
 
-        if (!confirmed) {
-            return;
-        }
+        if (!confirmed) return;
 
         setMessage("");
         setError("");
 
         try {
-            const result = await apiRequest(
-                "/buses/" + bus._id + "/deactivate",
-                {
-                    method: "PATCH"
-                }
-            );
+            const result = await apiRequest("/buses/" + bus._id + "/deactivate", {
+                method: "PATCH"
+            });
 
             setMessage(result.message || "Bus deactivated successfully");
 
-            if (editingBusId === bus._id) {
-                resetForm();
-            }
+            if (editingBusId === bus._id) resetForm();
 
             if (qrData && qrData.busNumber === bus.busNumber) {
                 setQrData(null);
@@ -462,9 +430,7 @@ function AdminDashboard() {
 
             await loadDashboardData();
         } catch (requestError) {
-            setError(
-                requestError.message || "Failed to deactivate bus"
-            );
+            setError(requestError.message || "Failed to deactivate bus");
         }
     }
 
@@ -485,17 +451,11 @@ function AdminDashboard() {
                 })
             });
 
-            setMessage(
-                result.message || "Driver account created successfully"
-            );
-
+            setMessage(result.message || "Driver account created successfully");
             setDriverForm(createEmptyDriverForm());
-
             await loadDashboardData();
         } catch (requestError) {
-            setError(
-                requestError.message || "Failed to create driver account"
-            );
+            setError(requestError.message || "Failed to create driver account");
         } finally {
             setCreatingDriver(false);
         }
@@ -518,17 +478,11 @@ function AdminDashboard() {
                 })
             });
 
-            setMessage(
-                result.message || "Faculty account created successfully"
-            );
-
+            setMessage(result.message || "Faculty account created successfully");
             setFacultyForm(createEmptyFacultyForm());
-
             await loadDashboardData();
         } catch (requestError) {
-            setError(
-                requestError.message || "Failed to create faculty account"
-            );
+            setError(requestError.message || "Failed to create faculty account");
         } finally {
             setCreatingFaculty(false);
         }
@@ -559,32 +513,21 @@ function AdminDashboard() {
                 "/buses/" + bus._id + "/assign-driver",
                 {
                     method: "PATCH",
-                    body: JSON.stringify({
-                        driverId: selectedDriverId
-                    })
+                    body: JSON.stringify({ driverId: selectedDriverId })
                 }
             );
 
-            setMessage(
-                result.message || "Driver assigned successfully"
-            );
+            setMessage(result.message || "Driver assigned successfully");
 
             setAssignments(function (previousAssignments) {
-                const updatedAssignments = {
-                    ...previousAssignments
-                };
-
+                const updatedAssignments = { ...previousAssignments };
                 delete updatedAssignments[bus._id];
-
                 return updatedAssignments;
             });
 
             await loadDashboardData();
         } catch (requestError) {
-            setError(
-                requestError.message ||
-                "Failed to update driver assignment"
-            );
+            setError(requestError.message || "Failed to update driver assignment");
         }
     }
 
@@ -615,6 +558,18 @@ function AdminDashboard() {
 
     const notEligibleStudents = students.length - eligibleStudents.length;
 
+    const filteredBoardingRecords = boardingRecords.filter(function (record) {
+        const keyword = recordSearch.trim().toLowerCase();
+
+        if (!keyword) return true;
+
+        return (
+            (record.passengerName || "").toLowerCase().includes(keyword) ||
+            (record.studentId || "").toLowerCase().includes(keyword) ||
+            (record.busNumber || "").toLowerCase().includes(keyword)
+        );
+    });
+
     if (loading) {
         return (
             <main className="dashboard">
@@ -629,9 +584,7 @@ function AdminDashboard() {
         <main className="dashboard">
             <section className="dashboard-heading">
                 <div>
-                    <p className="eyebrow">
-                        TRANSPORT ADMINISTRATION
-                    </p>
+                    <p className="eyebrow">TRANSPORT ADMINISTRATION</p>
                     <h1>Admin Dashboard</h1>
                     <p>
                         Manage students, transport eligibility, buses, drivers,
@@ -651,12 +604,9 @@ function AdminDashboard() {
             {message && (
                 <section className="admin-success">
                     <p>{message}</p>
-                    <button
-                        type="button"
-                        onClick={function () {
-                            setMessage("");
-                        }}
-                    >
+                    <button type="button" onClick={function () {
+                        setMessage("");
+                    }}>
                         Dismiss
                     </button>
                 </section>
@@ -665,12 +615,9 @@ function AdminDashboard() {
             {error && (
                 <section className="error-message">
                     <p>{error}</p>
-                    <button
-                        type="button"
-                        onClick={function () {
-                            setError("");
-                        }}
-                    >
+                    <button type="button" onClick={function () {
+                        setError("");
+                    }}>
                         Dismiss
                     </button>
                 </section>
@@ -681,17 +628,14 @@ function AdminDashboard() {
                     <p>Total Buses</p>
                     <h2>{buses.length}</h2>
                 </article>
-
                 <article className="stat-card">
                     <p>Active Buses</p>
                     <h2>{activeBuses.length}</h2>
                 </article>
-
                 <article className="stat-card">
                     <p>Inactive Buses</p>
                     <h2>{inactiveBuses.length}</h2>
                 </article>
-
                 <article className="stat-card">
                     <p>Assigned Buses</p>
                     <h2>{assignedBuses.length}</h2>
@@ -714,12 +658,10 @@ function AdminDashboard() {
                         <p>Total Students</p>
                         <h2>{students.length}</h2>
                     </article>
-
                     <article className="stat-card">
                         <p>Eligible Students</p>
                         <h2>{eligibleStudents.length}</h2>
                     </article>
-
                     <article className="stat-card">
                         <p>Not Eligible</p>
                         <h2>{notEligibleStudents}</h2>
@@ -741,28 +683,20 @@ function AdminDashboard() {
                                     <th>Action</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {students.map(function (student) {
-                                    const draft =
-                                        studentEligibilityDrafts[student._id] || {
-                                            isEligible: false,
-                                            semester: ""
-                                        };
+                                    const draft = studentEligibilityDrafts[student._id] || {
+                                        isEligible: false,
+                                        semester: ""
+                                    };
 
-                                    const currentEligibility =
-                                        student.transportEligibility || {};
+                                    const currentEligibility = student.transportEligibility || {};
 
                                     return (
                                         <tr key={student._id}>
-                                            <td>
-                                                <strong>{student.name}</strong>
-                                            </td>
-
+                                            <td><strong>{student.name}</strong></td>
                                             <td>{student.studentId}</td>
-
                                             <td>{student.email}</td>
-
                                             <td>
                                                 <input
                                                     type="text"
@@ -775,31 +709,22 @@ function AdminDashboard() {
                                                             event.target.value
                                                         );
                                                     }}
-                                                    disabled={
-                                                        savingStudentId === student._id
-                                                    }
+                                                    disabled={savingStudentId === student._id}
                                                 />
                                             </td>
-
                                             <td>
-                                                <span
-                                                    className={
-                                                        currentEligibility.isEligible === true
-                                                            ? "status-badge active"
-                                                            : "status-badge inactive"
-                                                    }
-                                                >
+                                                <span className={
+                                                    currentEligibility.isEligible === true
+                                                        ? "status-badge active"
+                                                        : "status-badge inactive"
+                                                }>
                                                     {currentEligibility.isEligible === true
                                                         ? "Eligible"
                                                         : "Not Eligible"}
                                                 </span>
 
                                                 <select
-                                                    value={
-                                                        draft.isEligible
-                                                            ? "true"
-                                                            : "false"
-                                                    }
+                                                    value={draft.isEligible ? "true" : "false"}
                                                     onChange={function (event) {
                                                         handleStudentEligibilityChange(
                                                             student._id,
@@ -807,32 +732,20 @@ function AdminDashboard() {
                                                             event.target.value === "true"
                                                         );
                                                     }}
-                                                    disabled={
-                                                        savingStudentId === student._id
-                                                    }
+                                                    disabled={savingStudentId === student._id}
                                                 >
-                                                    <option value="false">
-                                                        Not Eligible
-                                                    </option>
-
-                                                    <option value="true">
-                                                        Eligible
-                                                    </option>
+                                                    <option value="false">Not Eligible</option>
+                                                    <option value="true">Eligible</option>
                                                 </select>
                                             </td>
-
                                             <td>
                                                 <button
                                                     type="button"
                                                     className="admin-primary-button"
                                                     onClick={function () {
-                                                        handleUpdateStudentEligibility(
-                                                            student
-                                                        );
+                                                        handleUpdateStudentEligibility(student);
                                                     }}
-                                                    disabled={
-                                                        savingStudentId === student._id
-                                                    }
+                                                    disabled={savingStudentId === student._id}
                                                 >
                                                     {savingStudentId === student._id
                                                         ? "Saving..."
@@ -860,19 +773,14 @@ function AdminDashboard() {
                 <div className="section-heading">
                     <div>
                         <h2>Destination Management</h2>
-                        <p>
-                            Create and view destinations available for bus assignments.
-                        </p>
+                        <p>Create and view destinations available for bus assignments.</p>
                     </div>
                 </div>
 
                 <form onSubmit={handleCreateDestination}>
                     <div className="admin-form-grid">
                         <div className="admin-form-field">
-                            <label htmlFor="destinationName">
-                                Destination Name
-                            </label>
-
+                            <label htmlFor="destinationName">Destination Name</label>
                             <input
                                 id="destinationName"
                                 type="text"
@@ -892,9 +800,7 @@ function AdminDashboard() {
                             className="admin-primary-button"
                             disabled={creatingDestination}
                         >
-                            {creatingDestination
-                                ? "Creating..."
-                                : "Add Destination"}
+                            {creatingDestination ? "Creating..." : "Add Destination"}
                         </button>
                     </div>
                 </form>
@@ -902,9 +808,7 @@ function AdminDashboard() {
                 <div className="section-heading">
                     <div>
                         <h3>Available Destinations</h3>
-                        <p>
-                            {destinations.length} active destinations
-                        </p>
+                        <p>{destinations.length} active destinations</p>
                     </div>
                 </div>
 
@@ -919,16 +823,13 @@ function AdminDashboard() {
                                     <th>Status</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {destinations.map(function (destination) {
                                     return (
                                         <tr key={destination._id}>
                                             <td>{destination.name}</td>
                                             <td>
-                                                <span className="status-badge active">
-                                                    Active
-                                                </span>
+                                                <span className="status-badge active">Active</span>
                                             </td>
                                         </tr>
                                     );
@@ -942,9 +843,7 @@ function AdminDashboard() {
             <section className="panel admin-form-panel">
                 <div className="section-heading">
                     <div>
-                        <h2>
-                            {editingBusId ? "Edit Bus" : "Add New Bus"}
-                        </h2>
+                        <h2>{editingBusId ? "Edit Bus" : "Add New Bus"}</h2>
                         <p>
                             {editingBusId
                                 ? "Update the selected bus information."
@@ -987,16 +886,10 @@ function AdminDashboard() {
                                 onChange={handleFormChange}
                                 required
                             >
-                                <option value="">
-                                    Select a destination
-                                </option>
-
+                                <option value="">Select a destination</option>
                                 {destinations.map(function (destination) {
                                     return (
-                                        <option
-                                            key={destination._id}
-                                            value={destination._id}
-                                        >
+                                        <option key={destination._id} value={destination._id}>
                                             {destination.name}
                                         </option>
                                     );
@@ -1004,9 +897,7 @@ function AdminDashboard() {
                             </select>
 
                             {destinations.length === 0 && (
-                                <span>
-                                    No active destinations found. Please create a destination first.
-                                </span>
+                                <span>No active destinations found. Create one first.</span>
                             )}
                         </div>
 
@@ -1019,9 +910,7 @@ function AdminDashboard() {
                                 onChange={handleFormChange}
                                 placeholder="DIU, Savar"
                             />
-                            <span>
-                                Separate multiple pickup points with commas.
-                            </span>
+                            <span>Separate multiple pickup points with commas.</span>
                         </div>
 
                         <div className="admin-form-field">
@@ -1048,9 +937,7 @@ function AdminDashboard() {
                                 onChange={handleFormChange}
                                 required
                             />
-                            <span>
-                                Six seats are reserved for faculty/admin.
-                            </span>
+                            <span>Six seats are reserved for faculty/admin.</span>
                         </div>
                     </div>
 
@@ -1084,9 +971,7 @@ function AdminDashboard() {
                 <div className="section-heading">
                     <div>
                         <h2>Create Driver Account</h2>
-                        <p>
-                            Register a driver who can log in and manage an assigned bus.
-                        </p>
+                        <p>Register a driver who can log in and manage an assigned bus.</p>
                     </div>
                 </div>
 
@@ -1150,9 +1035,7 @@ function AdminDashboard() {
                 <div className="section-heading">
                     <div>
                         <h2>Create Faculty Account</h2>
-                        <p>
-                            Only the transport admin can create faculty accounts.
-                        </p>
+                        <p>Only the transport admin can create faculty accounts.</p>
                     </div>
                 </div>
 
@@ -1198,9 +1081,7 @@ function AdminDashboard() {
                                 placeholder="At least 8 characters"
                                 required
                             />
-                            <span>
-                                Use at least 8 characters. Share credentials securely.
-                            </span>
+                            <span>Use at least 8 characters. Share credentials securely.</span>
                         </div>
                     </div>
 
@@ -1210,9 +1091,7 @@ function AdminDashboard() {
                             className="admin-primary-button"
                             disabled={creatingFaculty}
                         >
-                            {creatingFaculty
-                                ? "Creating Account..."
-                                : "Create Faculty Account"}
+                            {creatingFaculty ? "Creating..." : "Create Faculty Account"}
                         </button>
                     </div>
                 </form>
@@ -1223,8 +1102,7 @@ function AdminDashboard() {
                     <div>
                         <h2>Faculty Management</h2>
                         <p>
-                            {facultyMembers.length} faculty accounts ·{" "}
-                            {activeFaculty.length} active
+                            {facultyMembers.length} faculty accounts · {activeFaculty.length} active
                         </p>
                     </div>
                 </div>
@@ -1241,7 +1119,6 @@ function AdminDashboard() {
                                     <th>Account Status</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {facultyMembers.map(function (faculty) {
                                     return (
@@ -1249,16 +1126,12 @@ function AdminDashboard() {
                                             <td>{faculty.name}</td>
                                             <td>{faculty.email}</td>
                                             <td>
-                                                <span
-                                                    className={
-                                                        faculty.isActive === false
-                                                            ? "status-badge inactive"
-                                                            : "status-badge active"
-                                                    }
-                                                >
-                                                    {faculty.isActive === false
-                                                        ? "Inactive"
-                                                        : "Active"}
+                                                <span className={
+                                                    faculty.isActive === false
+                                                        ? "status-badge inactive"
+                                                        : "status-badge active"
+                                                }>
+                                                    {faculty.isActive === false ? "Inactive" : "Active"}
                                                 </span>
                                             </td>
                                         </tr>
@@ -1275,8 +1148,7 @@ function AdminDashboard() {
                     <div>
                         <h2>Driver Management</h2>
                         <p>
-                            {drivers.length} driver accounts ·{" "}
-                            {activeDrivers.length} active
+                            {drivers.length} driver accounts · {activeDrivers.length} active
                         </p>
                     </div>
                 </div>
@@ -1293,7 +1165,6 @@ function AdminDashboard() {
                                     <th>Account Status</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {drivers.map(function (driver) {
                                     return (
@@ -1301,16 +1172,12 @@ function AdminDashboard() {
                                             <td>{driver.name}</td>
                                             <td>{driver.email}</td>
                                             <td>
-                                                <span
-                                                    className={
-                                                        driver.isActive === false
-                                                            ? "status-badge inactive"
-                                                            : "status-badge active"
-                                                    }
-                                                >
-                                                    {driver.isActive === false
-                                                        ? "Inactive"
-                                                        : "Active"}
+                                                <span className={
+                                                    driver.isActive === false
+                                                        ? "status-badge inactive"
+                                                        : "status-badge active"
+                                                }>
+                                                    {driver.isActive === false ? "Inactive" : "Active"}
                                                 </span>
                                             </td>
                                         </tr>
@@ -1337,14 +1204,11 @@ function AdminDashboard() {
                         </button>
 
                         <h2>Bus QR Code</h2>
-
                         <p className="qr-modal-description">
                             Scan this QR code to identify the bus and verify student boarding.
                         </p>
 
-                        <div className="qr-bus-number">
-                            {qrData.busNumber}
-                        </div>
+                        <div className="qr-bus-number">{qrData.busNumber}</div>
 
                         <div className="qr-image-container">
                             <img
@@ -1407,7 +1271,6 @@ function AdminDashboard() {
                                     <th>Actions</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {buses.map(function (bus) {
                                     const currentDriver = bus.assignedDriver;
@@ -1421,31 +1284,20 @@ function AdminDashboard() {
 
                                     return (
                                         <tr key={bus._id}>
-                                            <td>
-                                                <strong>{bus.busNumber}</strong>
-                                            </td>
-
+                                            <td><strong>{bus.busNumber}</strong></td>
                                             <td>{bus.busName}</td>
-
                                             <td>
                                                 {bus.destination
                                                     ? bus.destination.name
                                                     : "Not assigned"}
                                             </td>
-
                                             <td>{bus.departureTime}</td>
-
                                             <td>
-                                                <strong>
-                                                    {bus.availableStudentSeats ?? "—"}
-                                                </strong>
+                                                <strong>{bus.availableStudentSeats ?? "—"}</strong>
                                                 <p>
-                                                    available /{" "}
-                                                    {bus.studentCapacity ?? "—"}{" "}
-                                                    student seats
+                                                    available / {bus.studentCapacity ?? "—"} student seats
                                                 </p>
                                             </td>
-
                                             <td>
                                                 <div className="admin-assignment">
                                                     <select
@@ -1459,13 +1311,9 @@ function AdminDashboard() {
                                                         disabled={bus.isActive === false}
                                                     >
                                                         <option value="">Unassigned</option>
-
                                                         {activeDrivers.map(function (driver) {
                                                             return (
-                                                                <option
-                                                                    key={driver._id}
-                                                                    value={driver._id}
-                                                                >
+                                                                <option key={driver._id} value={driver._id}>
                                                                     {driver.name}
                                                                 </option>
                                                             );
@@ -1484,25 +1332,17 @@ function AdminDashboard() {
                                                     </button>
                                                 </div>
 
-                                                {currentDriver && (
-                                                    <p>{currentDriver.email}</p>
-                                                )}
+                                                {currentDriver && <p>{currentDriver.email}</p>}
                                             </td>
-
                                             <td>
-                                                <span
-                                                    className={
-                                                        bus.isActive === false
-                                                            ? "status-badge inactive"
-                                                            : "status-badge active"
-                                                    }
-                                                >
-                                                    {bus.isActive === false
-                                                        ? "Inactive"
-                                                        : "Active"}
+                                                <span className={
+                                                    bus.isActive === false
+                                                        ? "status-badge inactive"
+                                                        : "status-badge active"
+                                                }>
+                                                    {bus.isActive === false ? "Inactive" : "Active"}
                                                 </span>
                                             </td>
-
                                             <td>
                                                 <div className="admin-row-actions">
                                                     <button
@@ -1552,6 +1392,199 @@ function AdminDashboard() {
                         </table>
                     </div>
                 )}
+            </section>
+
+            <section className="panel">
+                <div className="section-heading">
+                    <div>
+                        <h2>Admin Reports & Statistics</h2>
+                        <p>Review daily boarding activity, occupancy, and bus usage.</p>
+                    </div>
+                </div>
+
+                <div className="admin-form-grid">
+                    <div className="admin-form-field">
+                        <label htmlFor="reportDate">Report Date</label>
+                        <input
+                            id="reportDate"
+                            type="date"
+                            value={reportDate}
+                            onChange={handleReportDateChange}
+                        />
+                    </div>
+                </div>
+
+                <div className="admin-form-actions">
+                    <button
+                        type="button"
+                        className="admin-primary-button"
+                        onClick={function () {
+                            loadAdminReports(reportDate);
+                        }}
+                        disabled={loadingReports || !reportDate}
+                    >
+                        {loadingReports ? "Loading Reports..." : "Refresh Reports"}
+                    </button>
+                </div>
+
+                {loadingReports ? (
+                    <p>Loading reports...</p>
+                ) : (
+                    <>
+                        <h3>Daily Statistics</h3>
+
+                        <section className="stats-grid">
+                            <article className="stat-card">
+                                <p>Total Student Boardings</p>
+                                <h2>{adminStatistics?.summary?.totalBoardings ?? 0}</h2>
+                            </article>
+
+                            <article className="stat-card">
+                                <p>Active Buses</p>
+                                <h2>{adminStatistics?.summary?.totalActiveBuses ?? 0}</h2>
+                            </article>
+
+                            <article className="stat-card">
+                                <p>Buses With Boardings</p>
+                                <h2>{adminStatistics?.summary?.busesWithBoardings ?? 0}</h2>
+                            </article>
+
+                            <article className="stat-card">
+                                <p>Most Used Bus</p>
+                                <h2>
+                                    {adminStatistics?.summary?.mostUsedBus?.busNumber || "—"}
+                                </h2>
+                            </article>
+                        </section>
+
+                        <h3>Bus-wise Boarding Statistics</h3>
+
+                        {adminStatistics?.busWiseStatistics?.length ? (
+                            <div className="table-wrapper">
+                                <table className="admin-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Bus Number</th>
+                                            <th>Bus Name</th>
+                                            <th>Total Boardings</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {adminStatistics.busWiseStatistics.map(function (bus) {
+                                            return (
+                                                <tr key={bus.busId}>
+                                                    <td>{bus.busNumber}</td>
+                                                    <td>{bus.busName}</td>
+                                                    <td>{bus.totalBoardings}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        ) : (
+                            <p>No bus statistics available for this date.</p>
+                        )}
+
+                        <h3>Bus Occupancy & Seat Availability</h3>
+
+                        {busOccupancy.length ? (
+                            <div className="table-wrapper">
+                                <table className="admin-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Bus</th>
+                                            <th>Total Seats</th>
+                                            <th>Reserved Seats</th>
+                                            <th>Student Capacity</th>
+                                            <th>Boardings Today</th>
+                                            <th>Available Seats</th>
+                                            <th>Occupancy</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {busOccupancy.map(function (bus) {
+                                            return (
+                                                <tr key={bus.busId}>
+                                                    <td>{bus.busNumber}</td>
+                                                    <td>{bus.totalSeats}</td>
+                                                    <td>{bus.reservedSeats}</td>
+                                                    <td>{bus.studentCapacity}</td>
+                                                    <td>{bus.studentOccupancy}</td>
+                                                    <td>{bus.availableStudentSeats}</td>
+                                                    <td>{bus.occupancyPercentage}%</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        ) : (
+                            <p>No occupancy information available.</p>
+                        )}
+
+                        <h3>Student Boarding Records</h3>
+
+                        <div className="admin-form-field">
+                            <label htmlFor="recordSearch">Search Records</label>
+                            <input
+                                id="recordSearch"
+                                type="text"
+                                value={recordSearch}
+                                onChange={function (event) {
+                                    setRecordSearch(event.target.value);
+                                }}
+                                placeholder="Search by student name, ID, or bus number"
+                            />
+                        </div>
+
+                        <p>
+                            Showing {filteredBoardingRecords.length} of {boardingRecords.length} records
+                        </p>
+
+                        {filteredBoardingRecords.length ? (
+                            <div className="table-wrapper">
+                                <table className="admin-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Student Name</th>
+                                            <th>Student ID</th>
+                                            <th>Bus Number</th>
+                                            <th>Passenger Type</th>
+                                            <th>Boarded At</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {filteredBoardingRecords.map(function (record) {
+                                            return (
+                                                <tr key={record._id}>
+                                                    <td>{record.passengerName || "Unknown"}</td>
+                                                    <td>{record.studentId || "N/A"}</td>
+                                                    <td>{record.busNumber || "Unknown"}</td>
+                                                    <td>{record.passengerType || "student"}</td>
+                                                    <td>
+                                                        {record.boardedAt
+                                                            ? new Date(record.boardedAt).toLocaleString()
+                                                            : "N/A"}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        ) : (
+                            <p>No boarding records found for this date.</p>
+                        )}
+                    </>
+                )}
+
+                <p>
+                    <small>
+                        These reports count successful boarding records for the selected date.
+                        They do not represent unique students or actual passengers currently onboard.
+                    </small>
+                </p>
             </section>
         </main>
     );

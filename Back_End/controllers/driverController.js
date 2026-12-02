@@ -61,8 +61,6 @@ async function assignDriver(req, res, next) {
     }
 }
 
-
-// map location controlling machinism
 async function updateBusLocation(req, res, next) {
     try {
         const busId = req.params.id;
@@ -85,7 +83,7 @@ async function updateBusLocation(req, res, next) {
         if (typeof mapLocation.isLocationSharing !== "boolean") {
             return res.status(400).json({
                 success: false,
-                message: "Location sharing status is required." // the location sharing status have to changen from the current status
+                message: "Location sharing status is required."
             });
         }
 
@@ -123,7 +121,7 @@ async function updateBusLocation(req, res, next) {
         }
 
         const latitude = Number(mapLocation.latitude);
-        const longitude = Number(mapLocation.longitude); // checking the map attributed from the the coming from the dashboard of the driver
+        const longitude = Number(mapLocation.longitude);
         const status = mapLocation.status;
         const direction = mapLocation.direction;
 
@@ -229,8 +227,6 @@ async function getAssignedBus(req, res, next) {
     }
 }
 
-
-// Boarding is controlled here for the driver account
 async function getDriverBoardings(req, res, next) {
     try {
         const bus = await Bus.findOne({
@@ -245,32 +241,58 @@ async function getDriverBoardings(req, res, next) {
             });
         }
 
-        const boardings = await Boarding.find({
+        const boardingRecords = await Boarding.find({
             bus: bus._id
         })
             .populate("student", "name studentId")
+            .populate("passenger", "name studentId")
             .sort({ boardedAt: -1 });
 
-        return res.status(200).json({
-            success: true,
-            bus: bus,
-            count: boardings.length,
-            boardings: boardings.map(function (boarding) {
+        const boardings = boardingRecords
+            .map(function (boarding) {
+                const student = boarding.passenger || boarding.student;
+
+                if (!student) {
+                    return null;
+                }
+
                 return {
                     id: boarding._id,
-                    studentName: boarding.student.name,
-                    studentId: boarding.student.studentId,
+                    studentName: student.name || "Unknown Student",
+                    studentId: student.studentId || "N/A",
+                    passengerType: boarding.passengerType || "student",
                     boardedAt: boarding.boardedAt
                 };
             })
+            .filter(function (boarding) {
+                return boarding !== null &&
+                    boarding.passengerType === "student";
+            });
+
+        const studentOccupancy = boardings.length;
+
+        return res.status(200).json({
+            success: true,
+            bus: {
+                ...bus.toObject(),
+                studentOccupancy: studentOccupancy,
+                studentCapacity: Math.max(
+                    0,
+                    bus.totalSeats - bus.reservedSeats
+                ),
+                availableStudentSeats: Math.max(
+                    0,
+                    bus.totalSeats - bus.reservedSeats - studentOccupancy
+                )
+            },
+            count: boardings.length,
+            boardings: boardings
         });
     } catch (error) {
         return next(error);
     }
 }
 
-
-// The driver can clear the completed trip before starting the next one.
 async function clearDriverBoardings(req, res, next) {
     try {
         const bus = await Bus.findOne({
@@ -285,12 +307,10 @@ async function clearDriverBoardings(req, res, next) {
             });
         }
 
-        // Only remove boarding records belonging to this driver's assigned bus.
         const result = await Boarding.deleteMany({
             bus: bus._id
         });
 
-        // The next trip starts with an empty student seat count.
         bus.studentOccupancy = 0;
         await bus.save();
 
