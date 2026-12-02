@@ -19,8 +19,9 @@ const {
     assignDriver,
     updateBusLocation,
     getAssignedBus,
-    getDriverBoardings,
-    clearDriverBoardings
+    getDriverTrips,
+    updateDriverTripStatus,
+    getDriverBoardings
 } = require("../controllers/driverController");
 
 const {
@@ -80,18 +81,24 @@ router.get(
 );
 
 router.get(
+    "/driver/trips",
+    authMiddleware,
+    roleMiddleware("driver"),
+    getDriverTrips
+);
+
+router.patch(
+    "/driver/trips/:id/status",
+    authMiddleware,
+    roleMiddleware("driver"),
+    updateDriverTripStatus
+);
+
+router.get(
     "/driver/boardings",
     authMiddleware,
     roleMiddleware("driver"),
     getDriverBoardings
-);
-
-// Clear the completed trip's boarding records.
-router.delete(
-    "/driver/boardings",
-    authMiddleware,
-    roleMiddleware("driver"),
-    clearDriverBoardings
 );
 
 router.get(

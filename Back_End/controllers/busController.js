@@ -5,6 +5,28 @@ const Bus = require("../models/Bus");
 const Destination = require("../models/Destination");
 const User = require("../models/User");
 const Boarding = require("../models/Boarding");
+const Trip = require("../models/Trip");
+
+function getBangladeshDate() {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Dhaka",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+
+    const values = {};
+
+    for (const part of parts) {
+        values[part.type] = part.value;
+    }
+
+    return `${values.year}-${values.month}-${values.day}`;
+}
+
+function getTravelDate(date) {
+    return new Date(`${date}T00:00:00.000Z`);
+}
 
 async function createBus(req, res, next) {
     try {
@@ -184,7 +206,7 @@ async function getBusQrCode(req, res, next) {
             });
         }
 
-        const qrCodeImage = await QRCode.toDataURL(bus.qrToken); // generating the image receiving the token
+        const qrCodeImage = await QRCode.toDataURL(bus.qrToken);
 
         return res.status(200).json({
             success: true,
@@ -197,10 +219,7 @@ async function getBusQrCode(req, res, next) {
     }
 }
 
-async function verifyBusQrToken(req, res, next) { // for the varification when the student scan the QR code
-    let occupancyUpdated = false;
-    let busId = null;
-
+async function verifyBusQrToken(req, res, next) {
     try {
         const { token } = req.body;
 
@@ -218,7 +237,7 @@ async function verifyBusQrToken(req, res, next) { // for the varification when t
             qrToken: token.trim(),
             isActive: true
         })
-            .select("_id busNumber busName destination totalSeats reservedSeats studentOccupancy")
+            .select("_id busNumber busName destination totalSeats reservedSeats")
             .populate("destination", "name");
 
         if (!bus) {
@@ -227,8 +246,6 @@ async function verifyBusQrToken(req, res, next) { // for the varification when t
                 message: "Invalid QR code or inactive bus"
             });
         }
-
-        busId = bus._id;
 
         const student = await User.findById(req.user.id)
             .select("name studentId transportEligibility");
@@ -259,68 +276,105 @@ async function verifyBusQrToken(req, res, next) { // for the varification when t
             });
         }
 
-        // Creating a boarding record after successful QR and eligibility verification
-        const boarding = await Boarding.create({
-            student: student._id,
-            bus: bus._id
-        });
+        const travelDate = getTravelDate(getBangladeshDate());
 
-        // Updating occupancy only when student seats are available
-        const updatedBus = await Bus.findOneAndUpdate(
-            {
-                _id: bus._id,
-                isActive: true,
-                $expr: {
-                    $lt: [
-                        "$studentOccupancy",
-                        {
-                            $subtract: [
-                                "$totalSeats",
-                                "$reservedSeats"
-                            ]
-                        }
-                    ]
-                }
-            },
-            {
-                $inc: {
-                    studentOccupancy: 1
-                }
-            },
-            {
-                new: true
-            }
-        ).populate("destination", "name");
+        const boardingTrips = await Trip.find({
+            bus: bus._id,
+            travelDate,
+            status: "boarding"
+        }).select("_id schedule route direction departureTime status");
 
-        if (!updatedBus) {
-            await Boarding.findByIdAndDelete(boarding._id);
-
+        if (boardingTrips.length === 0) {
             return res.status(409).json({
                 success: false,
-                message: "No student seats are available on this bus"
+                message: "Boarding is not currently open for this bus"
             });
         }
 
-        occupancyUpdated = true;
+        if (boardingTrips.length > 1) {
+            return res.status(409).json({
+                success: false,
+                message: "Multiple boarding trips are active for this bus. Please contact the driver"
+            });
+        }
+
+        const trip = boardingTrips[0];
+
+        const existingBoarding = await Boarding.findOne({
+            trip: trip._id,
+            passenger: student._id
+        }).select("_id");
+
+        if (existingBoarding) {
+            return res.status(409).json({
+                success: false,
+                message: "You have already boarded this trip"
+            });
+        }
+
+        const studentOccupancy = await Boarding.countDocuments({
+            trip: trip._id,
+            passengerType: "student"
+        });
+
+        const facultyOccupancy = await Boarding.countDocuments({
+            trip: trip._id,
+            passengerType: "faculty"
+        });
+
+        const studentCapacity = Math.max(
+            0,
+            bus.totalSeats - bus.reservedSeats
+        );
+
+        if (studentOccupancy >= studentCapacity) {
+            return res.status(409).json({
+                success: false,
+                message: "No student seats are available on this trip"
+            });
+        }
+
+        const boarding = await Boarding.create({
+            trip: trip._id,
+            passenger: student._id,
+            passengerType: "student",
+            bus: bus._id
+        });
+
+        const updatedStudentOccupancy = studentOccupancy + 1;
 
         return res.status(200).json({
             success: true,
             message: "Boarding verified successfully",
-            bus: updatedBus,
+            bus: {
+                id: bus._id,
+                busNumber: bus.busNumber,
+                busName: bus.busName,
+                destination: bus.destination
+            },
+            trip: {
+                id: trip._id,
+                travelDate: trip.travelDate,
+                direction: trip.direction,
+                departureTime: trip.departureTime,
+                status: trip.status
+            },
             boarding: {
                 id: boarding._id,
                 studentName: student.name,
+                passengerType: "student",
                 boardedAt: boarding.boardedAt
             },
             occupancy: {
-                studentCapacity:
-                    updatedBus.totalSeats - updatedBus.reservedSeats,
-                studentOccupancy: updatedBus.studentOccupancy,
+                totalSeats: bus.totalSeats,
+                reservedFacultySeats: bus.reservedSeats,
+                studentCapacity,
+                studentOccupancy: updatedStudentOccupancy,
+                facultyOccupancy,
+                totalOccupancy: updatedStudentOccupancy + facultyOccupancy,
                 availableStudentSeats: Math.max(
                     0,
-                    updatedBus.totalSeats -
-                    updatedBus.reservedSeats -
-                    updatedBus.studentOccupancy
+                    studentCapacity - updatedStudentOccupancy
                 )
             },
             eligibility: {
@@ -333,15 +387,8 @@ async function verifyBusQrToken(req, res, next) { // for the varification when t
         if (error.code === 11000) {
             return res.status(409).json({
                 success: false,
-                message: "You have already boarded this bus"
+                message: "You have already boarded this trip"
             });
-        }
-
-        if (occupancyUpdated && busId) {
-            await Bus.updateOne(
-                { _id: busId },
-                { $inc: { studentOccupancy: -1 } }
-            );
         }
 
         return next(error);
@@ -363,7 +410,7 @@ async function updateBus(req, res, next) {
             "busNumber",
             "busName",
             "destination",
-            "pickupPoints", // currently this fiel is blanked
+            "pickupPoints",
             "departureTime",
             "totalSeats"
         ];
