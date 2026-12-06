@@ -1,7 +1,7 @@
-
 import { useEffect, useState } from "react";
 import { apiRequest } from "../../services/api.js";
 import RouteScheduleManagement from "../../components/dashboard/RouteScheduleManagement.jsx";
+import AdminRecordsReports from "../../components/dashboard/records/AdminRecordsReports.jsx";
 import "../../styles/dashboard.css";
 import "../../styles/admin.css";
 import "../../styles/qr.css";
@@ -1172,6 +1172,8 @@ function AdminDashboard() {
                     </div>
                 )}
             </section>
+
+            <AdminRecordsReports />
 
             <section className="panel admin-form-panel">
                 <div className="section-heading">
