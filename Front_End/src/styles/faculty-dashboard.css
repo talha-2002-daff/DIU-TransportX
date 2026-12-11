@@ -1,0 +1,628 @@
+/* ==========================================================
+   DIU TransportX — Faculty dashboard
+   Scoped to .fac-page; uses the shared --tx-* / --txd-* tokens
+   and the shared .txd-* components.
+   ========================================================== */
+
+.fac-page {
+    width: min(var(--txd-content-max), 100% - 2 * var(--tx-space-6));
+    margin: 0 auto;
+    padding: var(--tx-space-8) 0 var(--tx-space-12);
+}
+
+.fac-view {
+    display: grid;
+    gap: var(--tx-space-6);
+    min-width: 0;
+}
+
+.fac-view > .txd-page-header {
+    margin-bottom: 0;
+}
+
+.fac-feedback {
+    display: grid;
+    gap: var(--tx-space-3);
+}
+
+.fac-muted {
+    margin: 0;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+}
+
+.fac-card-kicker {
+    display: block;
+    color: var(--tx-green-700);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+/* ---------- Cards ---------- */
+.fac-card {
+    min-width: 0;
+    padding: var(--tx-space-6);
+    border: 1px solid var(--tx-color-border);
+    border-radius: var(--tx-radius-lg);
+    background: var(--tx-color-surface);
+    box-shadow: var(--tx-shadow-xs);
+}
+
+.fac-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    gap: var(--tx-space-5);
+}
+
+.fac-card-grid > .fac-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--tx-space-4);
+}
+
+.fac-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--tx-space-3);
+}
+
+.fac-card-title {
+    margin: var(--tx-space-1) 0 0;
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-lg);
+    font-weight: var(--tx-weight-bold);
+    line-height: 1.3;
+}
+
+.fac-card-actions {
+    margin-top: auto;
+    padding-top: var(--tx-space-2);
+}
+
+.fac-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tx-space-2) var(--tx-space-3);
+    margin: 0;
+    padding: var(--tx-space-3) var(--tx-space-4);
+    border-radius: var(--tx-radius-md);
+    background: var(--tx-color-surface-muted);
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+}
+
+.fac-time strong {
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-xl);
+}
+
+.fac-details,
+.fac-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--tx-space-3) var(--tx-space-4);
+    margin: 0;
+}
+
+.fac-details div,
+.fac-summary div {
+    min-width: 0;
+}
+
+.fac-details dt,
+.fac-summary dt {
+    margin-bottom: 2px;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-semibold);
+}
+
+.fac-details dd,
+.fac-summary dd {
+    margin: 0;
+    color: var(--tx-text-primary);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-semibold);
+    overflow-wrap: anywhere;
+}
+
+.fac-details-wide {
+    grid-column: 1 / -1;
+}
+
+.fac-route {
+    padding-top: var(--tx-space-4);
+    border-top: 1px solid var(--tx-color-border);
+}
+
+.fac-route-title {
+    margin: 0 0 var(--tx-space-2);
+    color: var(--tx-text-primary);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-bold);
+}
+
+.fac-stops {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding-left: var(--tx-space-5);
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+}
+
+/* ---------- Toolbar ---------- */
+.fac-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--tx-space-4);
+    padding: var(--tx-space-5);
+    border: 1px solid var(--tx-color-border);
+    border-radius: var(--tx-radius-lg);
+    background: var(--tx-color-surface);
+}
+
+.fac-toolbar .txd-field {
+    flex: 1 1 200px;
+    min-width: 0;
+    margin: 0;
+}
+
+.fac-toolbar .fac-toolbar-grow {
+    flex-basis: 360px;
+}
+
+.fac-page select,
+.fac-page input[type="date"] {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+}
+
+/* ---------- Assigned bus ---------- */
+.fac-bus-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: var(--tx-space-6);
+    align-items: start;
+}
+
+.fac-map .fac-card-title {
+    margin-bottom: var(--tx-space-4);
+}
+
+.fac-map > *:not(h2) {
+    max-width: 100%;
+}
+
+/* ---------- Reservation ---------- */
+.fac-reserve {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: var(--tx-space-6);
+    align-items: start;
+}
+
+.fac-reserve-form {
+    display: grid;
+    gap: var(--tx-space-4);
+}
+
+.fac-reserve-form .txd-field {
+    margin: 0;
+}
+
+.fac-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: var(--tx-space-4);
+    border-radius: var(--tx-radius-md);
+    background: var(--tx-color-surface-muted);
+}
+
+.fac-reserve-seats .fac-card-title {
+    margin-bottom: var(--tx-space-4);
+}
+
+.fac-bus-map {
+    max-width: 420px;
+    margin: 0 auto;
+    padding: var(--tx-space-4);
+    border: 2px solid var(--tx-color-border);
+    border-radius: 28px 28px var(--tx-radius-lg) var(--tx-radius-lg);
+    background: var(--tx-color-surface-muted);
+}
+
+.fac-bus-front {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: var(--tx-space-4);
+    padding-bottom: var(--tx-space-3);
+    border-bottom: 2px dashed var(--tx-color-border-strong);
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.fac-driver {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px var(--tx-space-3);
+    border-radius: var(--tx-radius-pill);
+    background: var(--tx-navy-100);
+    color: var(--tx-navy-900);
+}
+
+.fac-seat-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--tx-space-3);
+}
+
+.fac-seat {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    min-height: 76px;
+    padding: var(--tx-space-3) var(--tx-space-2);
+    border: 2px solid var(--tx-color-border-strong);
+    border-radius: var(--tx-radius-md) var(--tx-radius-md) var(--tx-radius-sm) var(--tx-radius-sm);
+    background: var(--tx-color-surface);
+    color: var(--tx-text-primary);
+    font: inherit;
+    cursor: pointer;
+    transition: border-color var(--tx-duration-fast) var(--tx-ease), background-color var(--tx-duration-fast) var(--tx-ease), transform var(--tx-duration-fast) var(--tx-ease);
+}
+
+.fac-seat-number {
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-xl);
+    font-weight: var(--tx-weight-extrabold);
+    line-height: 1.2;
+}
+
+.fac-seat-status {
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-semibold);
+}
+
+.fac-seat.is-available {
+    border-color: var(--tx-green-500);
+    background: var(--tx-green-50);
+    color: var(--tx-green-800);
+}
+
+.fac-seat.is-available:hover:not(:disabled) {
+    border-color: var(--tx-green-700);
+    transform: translateY(-2px);
+}
+
+.fac-seat.is-selected {
+    border-color: var(--tx-navy-900);
+    background: var(--tx-navy-900);
+    color: var(--tx-text-inverse);
+    box-shadow: 0 0 0 3px var(--tx-green-400);
+}
+
+.fac-seat.is-booked {
+    border-color: var(--tx-error-border);
+    background: var(--tx-error-bg);
+    color: var(--tx-error-text);
+}
+
+.fac-seat.is-unavailable {
+    border-style: dashed;
+    background: var(--tx-color-surface-muted);
+    color: var(--tx-text-secondary);
+}
+
+.fac-seat:disabled {
+    cursor: not-allowed;
+}
+
+.fac-seat:focus-visible {
+    outline: 3px solid var(--tx-focus-color);
+    outline-offset: 2px;
+}
+
+.fac-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--tx-space-2) var(--tx-space-5);
+    margin: var(--tx-space-4) 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+}
+
+.fac-legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tx-space-2);
+}
+
+.fac-legend-dot {
+    width: 14px;
+    height: 14px;
+    border: 2px solid;
+    border-radius: 4px;
+}
+
+.fac-legend-dot.is-available { border-color: var(--tx-green-500); background: var(--tx-green-50); }
+.fac-legend-dot.is-selected { border-color: var(--tx-navy-900); background: var(--tx-navy-900); }
+.fac-legend-dot.is-booked { border-color: var(--tx-error-border); background: var(--tx-error-bg); }
+.fac-legend-dot.is-unavailable { border-style: dashed; border-color: var(--tx-color-border-strong); background: var(--tx-color-surface-muted); }
+
+.fac-reserve-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tx-space-3);
+    margin-top: var(--tx-space-5);
+    padding-top: var(--tx-space-4);
+    border-top: 1px solid var(--tx-color-border);
+}
+
+.fac-selection {
+    margin: 0;
+    color: var(--tx-text-primary);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-semibold);
+}
+
+/* ---------- Reservations (tickets) ---------- */
+.fac-card-grid > .fac-ticket {
+    flex-direction: row;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+}
+
+.fac-ticket-seat {
+    display: grid;
+    flex: none;
+    place-content: center;
+    width: 88px;
+    border-right: 2px dashed var(--tx-color-border);
+    background: var(--tx-green-50);
+    color: var(--tx-green-800);
+    text-align: center;
+}
+
+.fac-ticket-seat span {
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-bold);
+    text-transform: uppercase;
+}
+
+.fac-ticket-seat strong {
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-3xl);
+    line-height: 1.1;
+}
+
+.fac-ticket.is-cancelled .fac-ticket-seat {
+    background: var(--tx-color-surface-muted);
+    color: var(--tx-text-secondary);
+}
+
+.fac-ticket-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--tx-space-4);
+    min-width: 0;
+    padding: var(--tx-space-5);
+}
+
+/* ---------- Home ---------- */
+.fac-home,
+.fac-cta {
+    margin-top: var(--tx-space-8);
+}
+
+.fac-home-heading h2,
+.fac-cta h2 {
+    margin: var(--tx-space-1) 0 var(--tx-space-2);
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-2xl);
+    font-weight: var(--tx-weight-bold);
+}
+
+.fac-home-heading p,
+.fac-cta p {
+    margin: 0;
+    color: var(--tx-text-secondary);
+}
+
+.fac-service-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--tx-space-4);
+    margin-top: var(--tx-space-5);
+}
+
+.fac-service {
+    display: flex;
+    flex-direction: column;
+    gap: var(--tx-space-2);
+    min-width: 0;
+    padding: var(--tx-space-5);
+    border: 1px solid var(--tx-color-border);
+    border-radius: var(--tx-radius-lg);
+    background: var(--tx-color-surface);
+    box-shadow: var(--tx-shadow-xs);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--tx-duration-fast) var(--tx-ease), box-shadow var(--tx-duration-fast) var(--tx-ease), transform var(--tx-duration-fast) var(--tx-ease);
+}
+
+.fac-service:hover {
+    border-color: var(--tx-green-500);
+    box-shadow: var(--tx-shadow-md);
+    transform: translateY(-2px);
+}
+
+.fac-service:focus-visible {
+    outline: 3px solid var(--tx-focus-color);
+    outline-offset: 2px;
+}
+
+.fac-service-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: var(--tx-space-2);
+}
+
+.fac-service-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--tx-radius-md);
+    background: var(--tx-green-50);
+    color: var(--tx-green-700);
+}
+
+.fac-service-number {
+    color: var(--tx-text-muted);
+    font-family: var(--tx-font-heading);
+    font-weight: var(--tx-weight-bold);
+}
+
+.fac-service-title {
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-lg);
+    font-weight: var(--tx-weight-bold);
+}
+
+.fac-service-text {
+    flex: 1;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+    line-height: var(--tx-leading-normal);
+}
+
+.fac-service-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: var(--tx-space-2);
+    color: var(--tx-green-700);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-bold);
+}
+
+.fac-cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tx-space-5);
+    padding: var(--tx-space-6);
+    border: 1px solid var(--tx-color-border);
+    border-radius: var(--tx-radius-lg);
+    background: var(--tx-color-surface);
+}
+
+.fac-cta > div {
+    flex: 1 1 420px;
+    min-width: 0;
+}
+
+/* ---------- Tablet ---------- */
+@media (max-width: 1100px) {
+    .fac-service-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .fac-bus-layout,
+    .fac-reserve {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 600px) {
+    .fac-page {
+        width: calc(100% - 2 * var(--tx-space-4));
+        padding-top: var(--tx-space-4);
+    }
+
+    .fac-card,
+    .fac-toolbar,
+    .fac-cta {
+        padding: var(--tx-space-4);
+    }
+
+    .fac-service-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .fac-toolbar .txd-field,
+    .fac-toolbar .fac-toolbar-grow {
+        flex-basis: 100%;
+    }
+
+    .fac-toolbar .txd-btn,
+    .fac-card-actions .txd-btn,
+    .fac-reserve-bar .txd-btn,
+    .fac-cta .txd-btn {
+        width: 100%;
+    }
+
+    .fac-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .fac-bus-map {
+        padding: var(--tx-space-3);
+    }
+
+    .fac-seat-grid {
+        gap: var(--tx-space-2);
+    }
+
+    .fac-ticket-seat {
+        width: 64px;
+    }
+
+    .fac-ticket-seat strong {
+        font-size: var(--tx-text-2xl);
+    }
+
+    .fac-ticket-body {
+        padding: var(--tx-space-4);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .fac-seat,
+    .fac-service {
+        transition: none;
+    }
+
+    .fac-seat.is-available:hover:not(:disabled),
+    .fac-service:hover {
+        transform: none;
+    }
+}

@@ -1,0 +1,412 @@
+/* ==========================================================
+   DIU TransportX — Driver dashboard
+   Scoped to .drv-page; uses the shared --tx-* / --txd-* tokens
+   and the shared .txd-* components (sections, badges, stats,
+   tables, fields, buttons).
+   Desktop (>= 1200px): operations column + GPS/vehicle column.
+   Below 1200px: one column ordered by driving priority.
+   ========================================================== */
+
+.drv-page {
+    width: min(var(--txd-content-max), 100% - 2 * var(--tx-space-6));
+    margin: 0 auto;
+    padding: var(--tx-space-8) 0 var(--tx-space-12);
+}
+
+.drv-feedback {
+    display: grid;
+    gap: var(--tx-space-3);
+    margin-bottom: var(--tx-space-6);
+}
+
+.drv-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: var(--tx-space-6);
+    align-items: start;
+}
+
+.drv-col {
+    display: grid;
+    gap: var(--tx-space-6);
+    min-width: 0;
+}
+
+.drv-page .txd-section + .txd-section {
+    margin-top: 0;
+}
+
+.drv-page .txd-section {
+    min-width: 0;
+}
+
+.drv-label {
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-semibold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+/* ---------- Trip ---------- */
+.drv-trip-select {
+    margin-bottom: var(--tx-space-5);
+}
+
+.drv-trip {
+    display: grid;
+    gap: var(--tx-space-5);
+    padding: var(--tx-space-5);
+    border: 1px solid var(--tx-color-border);
+    border-radius: var(--tx-radius-md);
+    background: var(--tx-color-surface-muted);
+}
+
+.drv-trip-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--tx-space-4);
+}
+
+.drv-trip-route {
+    margin: 0;
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-xl);
+    font-weight: var(--tx-weight-bold);
+    line-height: 1.3;
+}
+
+.drv-trip-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tx-space-2) var(--tx-space-5);
+    margin: var(--tx-space-2) 0 0;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-medium);
+}
+
+.drv-trip-meta span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.drv-trip-status {
+    display: grid;
+    justify-items: end;
+    gap: 6px;
+}
+
+/* Trip progress */
+.drv-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.drv-step {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: var(--tx-space-2);
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-medium);
+    text-align: center;
+}
+
+.drv-step::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    right: 50%;
+    left: -50%;
+    height: 2px;
+    background: var(--tx-color-border);
+}
+
+.drv-step:first-child::before {
+    display: none;
+}
+
+.drv-step-dot {
+    position: relative;
+    z-index: 1;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--tx-color-border-strong);
+    border-radius: var(--tx-radius-pill);
+    background: var(--tx-color-surface);
+}
+
+.drv-step.is-done::before,
+.drv-step.is-current::before {
+    background: var(--tx-green-600);
+}
+
+.drv-step.is-done .drv-step-dot {
+    border-color: var(--tx-green-600);
+    background: var(--tx-green-600);
+}
+
+.drv-step.is-current .drv-step-dot {
+    border-color: var(--tx-green-600);
+    box-shadow: 0 0 0 4px var(--tx-green-100);
+}
+
+.drv-step.is-current {
+    color: var(--tx-green-800);
+    font-weight: var(--tx-weight-bold);
+}
+
+/* Occupancy for the selected trip */
+.drv-trip-occupancy {
+    display: grid;
+    gap: var(--tx-space-3);
+}
+
+.drv-occupancy-figures {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--tx-space-3);
+}
+
+.drv-occupancy-figures div {
+    display: grid;
+    gap: var(--tx-space-1);
+    min-width: 0;
+}
+
+.drv-occupancy-figures strong {
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-2xl);
+    font-weight: var(--tx-weight-extrabold);
+    line-height: 1.2;
+}
+
+.drv-meter {
+    height: 8px;
+    overflow: hidden;
+    border-radius: var(--tx-radius-pill);
+    background: var(--tx-navy-100);
+}
+
+.drv-meter span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--tx-green-600);
+    transition: width var(--tx-duration-base) var(--tx-ease);
+}
+
+.drv-trip-action .txd-btn {
+    min-width: 220px;
+}
+
+/* ---------- Live GPS ---------- */
+.drv-live {
+    display: flex;
+    align-items: center;
+    gap: var(--tx-space-3);
+    margin-bottom: var(--tx-space-4);
+    padding: var(--tx-space-3) var(--tx-space-4);
+    border: 1px solid var(--tx-success-border);
+    border-radius: var(--tx-radius-md);
+    background: var(--tx-success-bg);
+    color: var(--tx-success-text);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-semibold);
+}
+
+.drv-live-dot {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: var(--tx-radius-pill);
+    background: var(--tx-green-600);
+    animation: drv-pulse 1.6s var(--tx-ease) infinite;
+}
+
+@keyframes drv-pulse {
+    0% {
+        box-shadow: 0 0 0 0 rgba(8, 127, 91, 0.45);
+    }
+
+    100% {
+        box-shadow: 0 0 0 10px rgba(8, 127, 91, 0);
+    }
+}
+
+.drv-gps-action {
+    margin-top: var(--tx-space-4);
+}
+
+.drv-gps-action .txd-btn {
+    width: 100%;
+}
+
+.drv-subsection {
+    margin-top: var(--tx-space-6);
+    padding-top: var(--tx-space-5);
+    border-top: 1px solid var(--tx-color-border);
+}
+
+.drv-subtitle {
+    margin: 0 0 var(--tx-space-3);
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-base);
+    font-weight: var(--tx-weight-bold);
+}
+
+.drv-subtext {
+    margin: 0 0 var(--tx-space-3);
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+    line-height: var(--tx-leading-normal);
+}
+
+/* ---------- Detail lists ---------- */
+.drv-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--tx-space-3) var(--tx-space-4);
+    margin: 0;
+}
+
+.drv-details div {
+    min-width: 0;
+}
+
+.drv-details dt {
+    margin-bottom: 2px;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-semibold);
+}
+
+.drv-details dd {
+    margin: 0;
+    color: var(--tx-text-primary);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-semibold);
+    overflow-wrap: anywhere;
+}
+
+.drv-details-wide {
+    grid-column: 1 / -1;
+}
+
+/* ---------- Boarding records ---------- */
+.drv-area-boarding .txd-table td {
+    white-space: nowrap;
+}
+
+/* ---------- Seat availability ---------- */
+.drv-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--tx-space-3);
+}
+
+.drv-stat-grid .txd-stat {
+    padding: var(--tx-space-4);
+    background: var(--tx-color-surface-muted);
+    box-shadow: none;
+}
+
+.drv-stat-grid .txd-stat-value {
+    font-size: var(--tx-text-xl);
+}
+
+/* ---------- One column (< 1200px): order by driving priority ---------- */
+@media (max-width: 1199px) {
+    .drv-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .drv-col {
+        display: contents;
+    }
+
+    .drv-area-trips { order: 1; }
+    .drv-area-gps { order: 2; }
+    .drv-area-boarding { order: 3; }
+    .drv-area-seats { order: 4; }
+    .drv-area-vehicle { order: 5; }
+
+    .drv-stat-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .drv-details {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .drv-gps-action .txd-btn {
+        width: auto;
+        min-width: 220px;
+    }
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 600px) {
+    .drv-page {
+        width: calc(100% - 2 * var(--tx-space-4));
+        padding-top: var(--tx-space-4);
+    }
+
+    .drv-columns {
+        gap: var(--tx-space-4);
+    }
+
+    .drv-page .txd-section {
+        padding: var(--tx-space-4);
+    }
+
+    .drv-trip {
+        padding: var(--tx-space-4);
+    }
+
+    .drv-trip-status {
+        justify-items: start;
+    }
+
+    .drv-trip-route {
+        font-size: var(--tx-text-lg);
+    }
+
+    .drv-occupancy-figures strong {
+        font-size: var(--tx-text-xl);
+    }
+
+    .drv-stat-grid,
+    .drv-details {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .drv-trip-action .txd-btn,
+    .drv-gps-action .txd-btn,
+    .drv-subsection .txd-btn {
+        width: 100%;
+        min-width: 0;
+    }
+}
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+    .drv-live-dot {
+        animation: none;
+    }
+
+    .drv-meter span {
+        transition: none;
+    }
+}

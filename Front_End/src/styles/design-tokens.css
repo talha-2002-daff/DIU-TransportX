@@ -121,4 +121,13 @@
     --tx-duration-fast: 150ms;
     --tx-duration-base: 200ms;
     --tx-ease: cubic-bezier(0.2, 0, 0, 1);
+
+    /* ---------- Dashboard shell (additive, Phase 0) ---------- */
+    --txd-nav-height: 64px;
+    --txd-sidebar-width: 256px;
+    --txd-rail-width: 72px;
+    --txd-content-max: 1280px;
+    --txd-z-nav: 40;
+    --txd-z-drawer: 60;
+    --txd-z-dialog: 80;
 }

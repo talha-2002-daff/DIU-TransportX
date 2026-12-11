@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "../../services/api.js";
+import { useConfirm } from "../common/useConfirm.js";
 
 function createEmptyRouteForm() {
     return {
@@ -22,6 +23,7 @@ function createEmptyScheduleForm() {
 }
 
 function RouteScheduleManagement({ buses }) {
+    const confirm = useConfirm();
     const [routes, setRoutes] = useState([]);
     const [schedules, setSchedules] = useState([]);
 
@@ -163,9 +165,12 @@ function RouteScheduleManagement({ buses }) {
     }
 
     async function handleDeactivateRoute(route) {
-        const confirmed = window.confirm(
-            "Deactivate route " + route.routeNumber + "?"
-        );
+        const confirmed = await confirm({
+            title: "Deactivate route",
+            message: "Deactivate route " + route.routeNumber + "?",
+            confirmLabel: "Deactivate",
+            tone: "danger"
+        });
 
         if (!confirmed) {
             return;
@@ -251,9 +256,12 @@ function RouteScheduleManagement({ buses }) {
     }
 
     async function handleDeactivateSchedule(schedule) {
-        const confirmed = window.confirm(
-            "Deactivate this schedule?"
-        );
+        const confirmed = await confirm({
+            title: "Deactivate schedule",
+            message: "Deactivate this schedule?",
+            confirmLabel: "Deactivate",
+            tone: "danger"
+        });
 
         if (!confirmed) {
             return;

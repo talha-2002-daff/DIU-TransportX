@@ -1,0 +1,648 @@
+/* ==========================================================
+   DIU TransportX — dashboard shell (Phase 0)
+   Skip link, top bar, sidebar / drawer, main column, footer,
+   page header and photo banner. Every selector is .txd-*
+   or scoped under .txd-shell; values come from --tx-* tokens.
+   Breakpoints: 1023px (drawer) and 600px (compact).
+   ========================================================== */
+
+.txd-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--tx-color-bg);
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-body);
+}
+
+/* global.css animates "all" on every button; keep the shell's transitions explicit. */
+.txd-shell button {
+    transition-property: background-color, border-color, color, box-shadow, transform;
+    transition-duration: var(--tx-duration-fast);
+    transition-timing-function: var(--tx-ease);
+}
+
+/* ---------- App loading screen (before the session is known) ---------- */
+.txd-app-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--tx-space-4);
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: var(--tx-space-6);
+    background: var(--tx-navy-950);
+    color: var(--tx-text-inverse);
+    font-family: var(--tx-font-body);
+    text-align: center;
+}
+
+.txd-app-loading-logo {
+    display: block;
+    width: 72px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: var(--tx-radius-sm);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.txd-app-loading .txd-spinner {
+    width: 24px;
+    height: 24px;
+    color: var(--tx-green-400);
+}
+
+.txd-app-loading p {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.86);
+    font-size: var(--tx-text-base);
+    font-weight: var(--tx-weight-medium);
+}
+
+/* ---------- Generic page container (shell pages without a legacy container) ---------- */
+.txd-page {
+    width: min(var(--txd-content-max), 100% - 2 * var(--tx-space-6));
+    margin: 0 auto;
+    padding: var(--tx-space-8) 0 var(--tx-space-12);
+}
+
+@media (max-width: 600px) {
+    .txd-page {
+        width: calc(100% - 2 * var(--tx-space-4));
+        padding-top: var(--tx-space-6);
+    }
+}
+
+/* ---------- Skip link ---------- */
+.txd-skip-link {
+    position: absolute;
+    top: var(--tx-space-3);
+    left: var(--tx-space-4);
+    z-index: calc(var(--txd-z-dialog) + 1);
+    padding: var(--tx-space-3) var(--tx-space-4);
+    border-radius: var(--tx-radius-sm);
+    background: var(--tx-color-surface);
+    color: var(--tx-navy-950);
+    font-weight: var(--tx-weight-semibold);
+    text-decoration: none;
+    box-shadow: var(--tx-shadow-lg);
+    transform: translateY(-200%);
+}
+
+.txd-skip-link:focus,
+.txd-skip-link:focus-visible {
+    transform: none;
+}
+
+/* ---------- Top bar ---------- */
+.txd-navbar-slot {
+    position: sticky;
+    top: 0;
+    z-index: var(--txd-z-nav);
+}
+
+.txd-navbar {
+    --tx-focus-color: var(--tx-focus-color-dark);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tx-space-4);
+    height: var(--txd-nav-height);
+    padding: 0 var(--tx-space-6);
+    background: var(--tx-navy-950);
+    color: var(--tx-text-inverse);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.txd-navbar-start,
+.txd-navbar-end {
+    display: flex;
+    align-items: center;
+    gap: var(--tx-space-3);
+    min-width: 0;
+}
+
+.txd-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--tx-space-3);
+    min-width: 0;
+}
+
+.txd-brand-logo {
+    display: block;
+    flex: none;
+    width: 54px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: var(--tx-radius-sm);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.txd-brand-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.2;
+}
+
+.txd-brand-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-base);
+    font-weight: var(--tx-weight-bold);
+    white-space: nowrap;
+}
+
+.txd-brand-portal {
+    color: rgba(255, 255, 255, 0.78);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-medium);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.txd-user {
+    display: flex;
+    align-items: center;
+    gap: var(--tx-space-2);
+    min-width: 0;
+}
+
+.txd-avatar {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--tx-radius-pill);
+    background: var(--tx-green-600);
+    color: var(--tx-text-inverse);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-bold);
+}
+
+.txd-user-name {
+    max-width: 220px;
+    overflow: hidden;
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-medium);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.txd-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--tx-radius-sm);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.txd-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.txd-sidebar .txd-icon-btn:hover,
+.txd-dialog .txd-icon-btn:hover {
+    background: var(--tx-navy-50);
+}
+
+.txd-icon {
+    display: block;
+    flex: none;
+}
+
+/* ---------- Body: sidebar + main column ---------- */
+.txd-body {
+    display: flex;
+    flex: 1;
+    align-items: stretch;
+    min-width: 0;
+}
+
+.txd-main-col {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.txd-main {
+    flex: 1;
+    min-width: 0;
+    outline: none;
+    scroll-margin-top: var(--txd-nav-height);
+}
+
+/* Headings receive programmatic focus after navigation; they are not controls. */
+.txd-main h1[tabindex="-1"]:focus {
+    outline: none;
+}
+
+/* ---------- Sidebar (>= 1024px) ---------- */
+.txd-sidebar {
+    position: sticky;
+    top: var(--txd-nav-height);
+    flex: none;
+    width: var(--txd-sidebar-width);
+    height: calc(100vh - var(--txd-nav-height));
+    overflow-y: auto;
+    padding: var(--tx-space-5) var(--tx-space-3);
+    background: var(--tx-color-surface);
+    border-right: 1px solid var(--tx-color-border);
+}
+
+.txd-nav-group + .txd-nav-group {
+    margin-top: var(--tx-space-6);
+}
+
+.txd-nav-group-label {
+    margin: 0 0 var(--tx-space-2);
+    padding: 0 var(--tx-space-3);
+    color: var(--tx-text-muted);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-semibold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.txd-nav ul {
+    display: grid;
+    gap: var(--tx-space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.txd-nav-item {
+    display: flex;
+    align-items: center;
+    gap: var(--tx-space-3);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--tx-space-2) var(--tx-space-3);
+    border: 0;
+    border-radius: var(--tx-radius-sm);
+    background: transparent;
+    color: var(--tx-text-secondary);
+    font-family: var(--tx-font-body);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-medium);
+    line-height: var(--tx-leading-snug);
+    text-align: left;
+    cursor: pointer;
+}
+
+.txd-nav-item:hover {
+    background: var(--tx-navy-50);
+    color: var(--tx-text-primary);
+}
+
+.txd-nav-item.is-active {
+    background: var(--tx-green-50);
+    color: var(--tx-green-800);
+    font-weight: var(--tx-weight-semibold);
+    box-shadow: inset 3px 0 0 var(--tx-green-600);
+}
+
+/* ---------- Drawer (< 1024px) ---------- */
+.txd-menu-btn {
+    margin-left: calc(-1 * var(--tx-space-2));
+}
+
+.txd-sidebar--drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--txd-z-drawer);
+    width: min(300px, 86vw);
+    height: auto;
+    padding-top: var(--tx-space-3);
+    box-shadow: var(--tx-shadow-lg);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform var(--tx-duration-base) var(--tx-ease), visibility 0s linear var(--tx-duration-base);
+}
+
+.txd-sidebar--drawer.is-open {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--tx-duration-base) var(--tx-ease), visibility 0s;
+}
+
+.txd-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--txd-z-drawer) - 1);
+    background: rgba(10, 22, 40, 0.55);
+}
+
+.txd-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tx-space-3);
+    margin-bottom: var(--tx-space-4);
+    padding: 0 0 var(--tx-space-3) var(--tx-space-3);
+    border-bottom: 1px solid var(--tx-color-border);
+    color: var(--tx-text-primary);
+}
+
+.txd-drawer-title {
+    font-family: var(--tx-font-heading);
+    font-weight: var(--tx-weight-bold);
+}
+
+@media (min-width: 1024px) {
+    .txd-menu-btn {
+        display: none;
+    }
+}
+
+/* ---------- Footer ---------- */
+.txd-footer {
+    padding: var(--tx-space-5) var(--tx-space-6);
+    border-top: 1px solid var(--tx-color-border);
+    background: var(--tx-color-surface);
+}
+
+.txd-footer p {
+    margin: 0;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-sm);
+    text-align: center;
+}
+
+/* ---------- Page header (no photograph) ---------- */
+.txd-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--tx-space-4) var(--tx-space-6);
+    margin-bottom: var(--tx-space-6);
+}
+
+.txd-page-header-text {
+    max-width: 760px;
+}
+
+.txd-eyebrow {
+    margin: 0 0 var(--tx-space-2);
+    color: var(--tx-green-700);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-bold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.txd-shell .txd-page-title {
+    margin: 0;
+    color: var(--tx-text-primary);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-3xl);
+    font-weight: var(--tx-weight-extrabold);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+}
+
+.txd-page-description {
+    margin: var(--tx-space-2) 0 0;
+    color: var(--tx-text-secondary);
+    font-size: var(--tx-text-base);
+    line-height: var(--tx-leading-normal);
+}
+
+.txd-page-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tx-space-3);
+}
+
+/* ---------- Photo banner ----------
+   The overlay and the photograph are one background-image list so the
+   JPEG fallback declaration is dropped only by browsers that understand
+   image-set(). The navy overlay keeps banner text >= 4.5:1: its stops are
+   fixed pixel distances, so everything under the text column (max 640px
+   plus padding) stays >= 72% navy at any banner width. */
+.txd-banner {
+    --tx-focus-color: var(--tx-focus-color-dark);
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 260px;
+    margin-bottom: var(--tx-space-6);
+    padding: var(--tx-space-10);
+    overflow: hidden;
+    border-radius: var(--tx-radius-lg);
+    background-color: var(--tx-navy-950);
+    background-image:
+        linear-gradient(90deg, rgba(10, 22, 40, 0.92) 0, rgba(10, 22, 40, 0.86) 360px, rgba(10, 22, 40, 0.72) 720px, rgba(10, 22, 40, 0.4) 100%),
+        url("/img1.jpeg");
+    background-image:
+        linear-gradient(90deg, rgba(10, 22, 40, 0.92) 0, rgba(10, 22, 40, 0.86) 360px, rgba(10, 22, 40, 0.72) 720px, rgba(10, 22, 40, 0.4) 100%),
+        image-set(url("/images/img1-optimized.webp") type("image/webp"), url("/img1.jpeg") type("image/jpeg"));
+    background-position: 0 0, 35% 72%;
+    background-repeat: no-repeat;
+    background-size: cover, cover;
+    color: var(--tx-text-inverse);
+    box-shadow: var(--tx-shadow-md);
+}
+
+.txd-banner-content {
+    position: relative;
+    max-width: 640px;
+}
+
+.txd-banner-eyebrow {
+    margin: 0 0 var(--tx-space-3);
+    color: var(--tx-green-100);
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-bold);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.txd-shell .txd-banner-title {
+    margin: 0;
+    color: var(--tx-text-inverse);
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-4xl);
+    font-weight: var(--tx-weight-extrabold);
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+}
+
+.txd-shell .txd-banner-description {
+    margin: var(--tx-space-3) 0 0;
+    color: rgba(255, 255, 255, 0.92);
+    font-size: var(--tx-text-base);
+    line-height: var(--tx-leading-relaxed);
+}
+
+.txd-banner-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tx-space-2);
+    margin-top: var(--tx-space-5);
+}
+
+.txd-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tx-space-2);
+    min-height: 32px;
+    padding: var(--tx-space-1) var(--tx-space-3);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: var(--tx-radius-pill);
+    background: rgba(10, 22, 40, 0.55);
+    color: var(--tx-text-inverse);
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-semibold);
+}
+
+.txd-chip--live .txd-chip-dot {
+    background: var(--tx-green-400);
+}
+
+.txd-chip-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--tx-radius-pill);
+    background: rgba(255, 255, 255, 0.7);
+}
+
+.txd-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tx-space-3);
+    margin-top: var(--tx-space-6);
+}
+
+/* ---------- Legacy layout bridge (inside the shell only) ----------
+   The existing dashboard containers keep their own widths; these rules
+   only remove page-level chrome that the shell now provides. */
+.txd-shell .dashboard-page {
+    padding-top: var(--tx-space-8);
+}
+
+.txd-shell .driver-dashboard {
+    padding-top: var(--tx-space-8);
+}
+
+.txd-shell .dashboard {
+    padding-top: var(--tx-space-8);
+}
+
+.txd-shell .faculty-dashboard {
+    min-height: 0;
+    background: transparent;
+}
+
+.txd-shell .faculty-dashboard > .txd-banner {
+    width: min(1400px, calc(100% - 60px));
+    margin: var(--tx-space-8) auto 0;
+}
+
+.txd-shell .faculty-content-view {
+    padding-top: var(--tx-space-8);
+}
+
+/* Admin "Edit" scrolls the bus form under the sticky top bar. */
+.txd-shell .admin-form-panel {
+    scroll-margin-top: calc(var(--txd-nav-height) + var(--tx-space-4));
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1023px) {
+    .txd-navbar {
+        padding: 0 var(--tx-space-4);
+    }
+
+    .txd-banner {
+        min-height: 240px;
+        padding: var(--tx-space-8);
+    }
+
+    .txd-shell .txd-banner-title {
+        font-size: var(--tx-text-3xl);
+    }
+}
+
+@media (max-width: 600px) {
+    .txd-navbar {
+        gap: var(--tx-space-2);
+        padding: 0 var(--tx-space-3);
+    }
+
+    .txd-brand {
+        gap: var(--tx-space-2);
+    }
+
+    .txd-user,
+    .txd-brand-portal {
+        display: none;
+    }
+
+    .txd-logout {
+        padding-inline: var(--tx-space-3);
+    }
+
+    .txd-banner {
+        align-items: flex-end;
+        min-height: 280px;
+        padding: var(--tx-space-6) var(--tx-space-5);
+        border-radius: var(--tx-radius-md);
+        background-image:
+            linear-gradient(180deg, rgba(10, 22, 40, 0.72) 0%, rgba(10, 22, 40, 0.92) 100%),
+            url("/img1.jpeg");
+        background-image:
+            linear-gradient(180deg, rgba(10, 22, 40, 0.72) 0%, rgba(10, 22, 40, 0.92) 100%),
+            image-set(url("/images/img1-optimized.webp") type("image/webp"), url("/img1.jpeg") type("image/jpeg"));
+        background-position: 0 0, 30% 78%;
+    }
+
+    .txd-shell .txd-banner-title {
+        font-size: var(--tx-text-2xl);
+    }
+
+    .txd-shell .txd-banner-description {
+        font-size: var(--tx-text-md);
+    }
+
+    .txd-shell .txd-page-title {
+        font-size: var(--tx-text-2xl);
+    }
+
+    .txd-shell .faculty-dashboard > .txd-banner {
+        width: calc(100% - 32px);
+        margin-top: var(--tx-space-4);
+    }
+
+    .txd-footer {
+        padding: var(--tx-space-4);
+    }
+}
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+    .txd-shell button,
+    .txd-skip-link,
+    .txd-sidebar--drawer,
+    .txd-sidebar--drawer.is-open {
+        transition: none;
+    }
+}
