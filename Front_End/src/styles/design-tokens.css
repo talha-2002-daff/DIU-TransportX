@@ -1,0 +1,133 @@
+/* =========================================================
+   DIU TRANSPORTX — DESIGN TOKENS ("Campus Transit Control")
+   Phase 1: design foundation.
+
+   Loaded FIRST (see src/main.jsx), before every existing
+   stylesheet. This file only declares custom properties and
+   the Inter web font; it does not style any element.
+   All tokens use the --tx- prefix so they never collide with
+   the legacy variables (--primary, --text, --shadow, ...).
+   ========================================================= */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+    /* ---------- Navy (brand / structure) ---------- */
+    --tx-navy-950: #0A1628;   /* deep navy */
+    --tx-navy-900: #0F2240;   /* navy */
+    --tx-navy-800: #16315C;   /* raised navy */
+    --tx-navy-700: #1E3F72;
+    --tx-navy-100: #E3E9F2;
+    --tx-navy-50:  #F1F4F9;
+
+    /* ---------- DIU green (primary action) ---------- */
+    --tx-green-800: #054D37;
+    --tx-green-700: #066347;  /* hover / pressed  — white text 7.28:1 */
+    --tx-green-600: #087F5B;  /* primary          — white text 5.00:1 */
+    --tx-green-500: #0B9B6E;  /* decorative only, not for text */
+    --tx-green-400: #2BD48A;  /* accent on dark surfaces only */
+    --tx-green-100: #CDEFDF;
+    --tx-green-50:  #E9F7F0;  /* tint — green-600 text 4.53:1 */
+
+    /* ---------- Neutrals ---------- */
+    --tx-color-bg: #F5F7FA;
+    --tx-color-surface: #FFFFFF;
+    --tx-color-surface-muted: #F8FAFC;
+    --tx-color-border: #E2E8F0;
+    --tx-color-border-strong: #7C8BA1;   /* 3.46:1 on white (UI component boundary) */
+
+    /* ---------- Text ---------- */
+    --tx-text-primary: #0F172A;    /* 17.85:1 on white, 16.63:1 on bg */
+    --tx-text-secondary: #475569;  /*  7.58:1 on white,  7.06:1 on bg */
+    --tx-text-muted: #64748B;      /*  4.76:1 on white — use on white surfaces only
+                                       (4.43:1 on --tx-color-bg: use secondary there) */
+    --tx-text-inverse: #FFFFFF;
+
+    /* ---------- Semantic status (text / background / border) ---------- */
+    --tx-success-text: #067647;    /* 5.40:1 on success-bg */
+    --tx-success-bg: #ECFDF3;
+    --tx-success-border: #ABEFC6;
+
+    --tx-warning-text: #B54708;    /* 5.20:1 on warning-bg */
+    --tx-warning-bg: #FFFAEB;
+    --tx-warning-border: #FEDF89;
+
+    --tx-error-text: #B42318;      /* 6.05:1 on error-bg */
+    --tx-error-bg: #FEF3F2;
+    --tx-error-border: #FECDCA;
+
+    --tx-info-text: #1D4ED8;       /* 6.16:1 on info-bg */
+    --tx-info-bg: #EFF6FF;
+    --tx-info-border: #BFDBFE;
+
+    /* ---------- Typography ---------- */
+    --tx-font-heading: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --tx-font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+    --tx-text-xs: 0.75rem;     /* 12px — captions, minimum for UI text */
+    --tx-text-sm: 0.875rem;    /* 14px */
+    --tx-text-md: 0.9375rem;   /* 15px */
+    --tx-text-base: 1rem;      /* 16px */
+    --tx-text-lg: 1.125rem;    /* 18px */
+    --tx-text-xl: 1.25rem;     /* 20px */
+    --tx-text-2xl: 1.5rem;     /* 24px */
+    --tx-text-3xl: 1.875rem;   /* 30px */
+    --tx-text-4xl: 2.25rem;    /* 36px */
+
+    --tx-weight-regular: 400;
+    --tx-weight-medium: 500;
+    --tx-weight-semibold: 600;
+    --tx-weight-bold: 700;
+    --tx-weight-extrabold: 800;
+
+    --tx-leading-tight: 1.25;
+    --tx-leading-snug: 1.4;
+    --tx-leading-normal: 1.5;
+    --tx-leading-relaxed: 1.7;
+
+    /* ---------- Spacing (4px base) ---------- */
+    --tx-space-0: 0;
+    --tx-space-1: 4px;
+    --tx-space-2: 8px;
+    --tx-space-3: 12px;
+    --tx-space-4: 16px;
+    --tx-space-5: 20px;
+    --tx-space-6: 24px;
+    --tx-space-8: 32px;
+    --tx-space-10: 40px;
+    --tx-space-12: 48px;
+    --tx-space-16: 64px;
+
+    /* ---------- Radius ---------- */
+    --tx-radius-sm: 8px;      /* controls */
+    --tx-radius-md: 12px;     /* cards */
+    --tx-radius-lg: 16px;     /* panels, modals */
+    --tx-radius-pill: 999px;  /* badges, chips */
+
+    /* ---------- Shadows ---------- */
+    --tx-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --tx-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --tx-shadow-md: 0 4px 16px -2px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+    --tx-shadow-lg: 0 12px 32px -4px rgba(15, 23, 42, 0.12), 0 4px 8px -4px rgba(15, 23, 42, 0.06);
+
+    /* ---------- Focus ring ---------- */
+    --tx-focus-color-light: #087F5B;  /* 5.00:1 vs white, 4.66:1 vs bg (needs >= 3:1) */
+    --tx-focus-color-dark: #FFFFFF;   /* for dark green / navy surfaces */
+    --tx-focus-color: var(--tx-focus-color-light);
+    --tx-focus-width: 3px;
+    --tx-focus-offset: 2px;
+
+    /* ---------- Motion ---------- */
+    --tx-duration-fast: 150ms;
+    --tx-duration-base: 200ms;
+    --tx-ease: cubic-bezier(0.2, 0, 0, 1);
+
+    /* ---------- Dashboard shell (additive, Phase 0) ---------- */
+    --txd-nav-height: 64px;
+    --txd-sidebar-width: 256px;
+    --txd-rail-width: 72px;
+    --txd-content-max: 1280px;
+    --txd-z-nav: 40;
+    --txd-z-drawer: 60;
+    --txd-z-dialog: 80;
+}

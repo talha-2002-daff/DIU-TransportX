@@ -2,16 +2,53 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../services/api.js";
 import "../../styles/dashboard.css";
+import DashboardLayout from "../../components/layout/DashboardLayout.jsx";
+import DashboardPhotoBanner from "../../components/layout/DashboardPhotoBanner.jsx";
+import { PORTAL_LABELS } from "../../components/layout/dashboardNav.js";
+import { useConfirm } from "../../components/common/useConfirm.js";
+import DashboardPageHeader from "../../components/layout/DashboardPageHeader.jsx";
+import Section from "../../components/common/Section.jsx";
+import StatusBadge from "../../components/common/StatusBadge.jsx";
+import StatCard from "../../components/common/StatCard.jsx";
+import DataTable from "../../components/common/DataTable.jsx";
+import DashboardState from "../../components/common/DashboardState.jsx";
+import DashboardFeedback from "../../components/common/DashboardFeedback.jsx";
+import Button from "../../components/common/Button.jsx";
+import Icon from "../../components/common/Icon.jsx";
+import "../../styles/driver-dashboard.css";
 
-function DriverDashboard() {
+const TRIP_STATUS_TONES = {
+    scheduled: "info",
+    boarding: "warning",
+    in_progress: "success",
+    completed: "neutral",
+    cancelled: "error"
+};
+
+const TRIP_STEPS = [
+    { status: "scheduled", label: "Scheduled" },
+    { status: "boarding", label: "Boarding" },
+    { status: "in_progress", label: "In progress" },
+    { status: "completed", label: "Completed" }
+];
+
+function formatDirection(direction) {
+    if (direction === "to_diu") return "Towards DIU";
+    if (direction === "from_diu") return "From DIU";
+    return "Not selected";
+}
+
+function DriverDashboard({ user, onLogout }) {
+    const confirm = useConfirm();
     const [bus, setBus] = useState(null);
     const [trips, setTrips] = useState([]);
     const [selectedTripId, setSelectedTripId] = useState("");
+    const [checkedTripId, setCheckedTripId] = useState("");
     const [boardings, setBoardings] = useState([]);
     const [tripOccupancy, setTripOccupancy] = useState(null);
 
     const [loading, setLoading] = useState(true);
-    const [tripsLoading, setTripsLoading] = useState(false);
+    const [tripsLoading, setTripsLoading] = useState(true);
     const [boardingsLoading, setBoardingsLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [tripActionLoading, setTripActionLoading] = useState(false);
@@ -24,22 +61,34 @@ function DriverDashboard() {
     const [boardingsError, setBoardingsError] = useState("");
 
     const watchIdRef = useRef(null);
+    const tripsRequestRef = useRef({ sent: 0, settled: 0 });
 
-    async function loadDriverTrips(showLoader = true) {
-        try {
-            if (showLoader) {
-                setTripsLoading(true);
-            }
+    if (checkedTripId !== selectedTripId) {
+        setCheckedTripId(selectedTripId);
+        setBoardings([]);
+        setTripOccupancy(null);
+        setBoardingsError("");
+        setBoardingsLoading(Boolean(selectedTripId));
+    }
 
-            setTripsError("");
+    function requestDriverTrips() {
+        const tracker = tripsRequestRef.current;
 
-            const result = await apiRequest("/buses/driver/trips");
+        tracker.sent += 1;
+        const requestId = tracker.sent;
 
+        return apiRequest("/buses/driver/trips").then(function (result) {
             if (!result.success) {
                 throw new Error(
                     result.message || "Could not load today's trips."
                 );
             }
+
+            if (requestId < tracker.settled) {
+                return;
+            }
+
+            tracker.settled = requestId;
 
             const loadedTrips = result.trips || [];
 
@@ -70,48 +119,28 @@ function DriverDashboard() {
                     ? loadedTrips[0]._id
                     : "";
             });
-        } catch (err) {
-            setTripsError(err.message);
-        } finally {
-            if (showLoader) {
-                setTripsLoading(false);
+
+            setTripsError("");
+            setTripsLoading(false);
+        }).catch(function (err) {
+            if (requestId < tracker.settled) {
+                return;
             }
-        }
+
+            tracker.settled = requestId;
+            setTripsError(err.message);
+            setTripsLoading(false);
+        });
     }
 
-    async function loadTripBoardings(tripId, showLoader = true) {
-        if (!tripId) {
-            setBoardings([]);
-            setTripOccupancy(null);
-            return;
+    async function loadDriverTrips(showLoader = true) {
+        if (showLoader) {
+            setTripsLoading(true);
         }
 
-        try {
-            if (showLoader) {
-                setBoardingsLoading(true);
-            }
+        setTripsError("");
 
-            setBoardingsError("");
-
-            const result = await apiRequest(
-                `/buses/driver/boardings?tripId=${encodeURIComponent(tripId)}`
-            );
-
-            if (!result.success) {
-                throw new Error(
-                    result.message || "Could not load boarding records."
-                );
-            }
-
-            setBoardings(result.boardings || []);
-            setTripOccupancy(result.occupancy || null);
-        } catch (err) {
-            setBoardingsError(err.message);
-        } finally {
-            if (showLoader) {
-                setBoardingsLoading(false);
-            }
-        }
+        await requestDriverTrips();
     }
 
     useEffect(function () {
@@ -159,10 +188,11 @@ function DriverDashboard() {
             return;
         }
 
-        loadDriverTrips();
+        requestDriverTrips();
 
         const intervalId = setInterval(function () {
-            loadDriverTrips(false);
+            setTripsError("");
+            requestDriverTrips();
         }, 10000);
 
         return function () {
@@ -172,18 +202,55 @@ function DriverDashboard() {
 
     useEffect(function () {
         if (!selectedTripId) {
-            setBoardings([]);
-            setTripOccupancy(null);
             return;
         }
 
-        loadTripBoardings(selectedTripId);
+        let isCurrent = true;
+        let sent = 0;
+        let settled = 0;
+
+        function requestTripBoardings() {
+            sent += 1;
+            const requestId = sent;
+
+            apiRequest(
+                `/buses/driver/boardings?tripId=${encodeURIComponent(selectedTripId)}`
+            ).then(function (result) {
+                if (!result.success) {
+                    throw new Error(
+                        result.message || "Could not load boarding records."
+                    );
+                }
+
+                if (!isCurrent || requestId < settled) {
+                    return;
+                }
+
+                settled = requestId;
+                setBoardings(result.boardings || []);
+                setTripOccupancy(result.occupancy || null);
+                setBoardingsError("");
+                setBoardingsLoading(false);
+            }).catch(function (err) {
+                if (!isCurrent || requestId < settled) {
+                    return;
+                }
+
+                settled = requestId;
+                setBoardingsError(err.message);
+                setBoardingsLoading(false);
+            });
+        }
+
+        requestTripBoardings();
 
         const intervalId = setInterval(function () {
-            loadTripBoardings(selectedTripId, false);
+            setBoardingsError("");
+            requestTripBoardings();
         }, 10000);
 
         return function () {
+            isCurrent = false;
             clearInterval(intervalId);
         };
     }, [selectedTripId]);
@@ -209,9 +276,18 @@ function DriverDashboard() {
             completed: "complete"
         };
 
-        const confirmed = window.confirm(
-            `Are you sure you want to ${actionLabels[newStatus]} this trip?`
-        );
+        const confirmLabels = {
+            boarding: "Open boarding",
+            in_progress: "Start trip",
+            completed: "Complete trip"
+        };
+
+        const confirmed = await confirm({
+            title: "Update trip status",
+            message: `Are you sure you want to ${actionLabels[newStatus]} this trip?`,
+            confirmLabel: confirmLabels[newStatus] || "Confirm",
+            tone: "primary"
+        });
 
         if (!confirmed) {
             return;
@@ -438,25 +514,40 @@ function DriverDashboard() {
 
     if (loading) {
         return (
-            <main className="dashboard-page driver-dashboard">
-                <div className="driver-loading">
-                    <span className="driver-loading-spinner"></span>
-                    Loading your assigned bus...
-                </div>
-            </main>
+        <DashboardLayout
+            user={user}
+            onLogout={onLogout}
+            portalLabel={PORTAL_LABELS.driver}
+        >
+            <div className="drv-page">
+                <DashboardState
+                    variant="loading"
+                    title="Loading your assigned bus..."
+                />
+            </div>
+        </DashboardLayout>
         );
     }
 
     if (!bus) {
         return (
-            <main className="dashboard-page driver-dashboard">
-                <section className="driver-panel">
-                    <h1>Driver Dashboard</h1>
-                    <p className="driver-error" role="alert">
-                        {error || "No assigned bus was found."}
-                    </p>
-                </section>
-            </main>
+        <DashboardLayout
+            user={user}
+            onLogout={onLogout}
+            portalLabel={PORTAL_LABELS.driver}
+        >
+            <div className="drv-page">
+                <DashboardPageHeader
+                    eyebrow="Driver Portal"
+                    title="Driver Dashboard"
+                />
+                <DashboardState
+                    variant="error"
+                    title="No bus available"
+                    message={error || "No assigned bus was found."}
+                />
+            </div>
+        </DashboardLayout>
         );
     }
 
@@ -505,656 +596,481 @@ function DriverDashboard() {
         return null;
     }
 
+    const nextAction = selectedTrip ? getNextAction(selectedTrip.status) : null;
+    const tripCapacity = selectedTrip?.occupancy?.studentCapacity ?? studentCapacity;
+    const tripOnBoard = selectedTrip?.occupancy?.studentOccupancy ?? 0;
+    const tripAvailable = selectedTrip?.occupancy?.availableStudentSeats ?? studentCapacity;
+    const tripFill = tripCapacity > 0
+        ? Math.min(100, Math.round((tripOnBoard / tripCapacity) * 100))
+        : 0;
+    const currentStepIndex = selectedTrip
+        ? TRIP_STEPS.findIndex(function (step) {
+            return step.status === selectedTrip.status;
+        })
+        : -1;
+
+    const boardingColumns = [
+        { key: "passengerName", header: "Passenger Name" },
+        {
+            key: "studentId",
+            header: "Student ID",
+            render: function (boarding) {
+                return boarding.studentId || "Not available";
+            }
+        },
+        {
+            key: "passengerType",
+            header: "Passenger Type",
+            render: function (boarding) {
+                return boarding.passengerType || "Not available";
+            }
+        },
+        {
+            key: "boardedAt",
+            header: "Boarding Time",
+            render: function (boarding) {
+                return formatDateTime(boarding.boardedAt);
+            }
+        }
+    ];
+
     return (
-        <main className="dashboard-page driver-dashboard">
-            <section className="driver-hero">
-                <div className="driver-hero-content">
-                    <div className="driver-hero-copy">
-                        <span className="driver-hero-eyebrow">
-                            <span className="driver-hero-eyebrow-dot"></span>
-                            DIU TRANSPORTX · DRIVER PORTAL
-                        </span>
-
-                        <h1>
-                            Your journey,
-                            <br />
-                            <span>your dashboard.</span>
-                        </h1>
-
-                        <p>
-                            Manage your assigned bus, monitor student
-                            boarding, manage trips, and share your GPS
-                            location with passengers.
-                        </p>
-
-                        <div className="driver-hero-meta">
-                            <span className="driver-hero-bus-number">
-                                {bus.busNumber}
-                            </span>
-
-                            <span>{bus.busName}</span>
-
-                            <span className="driver-hero-divider"></span>
-
-                            <span className="driver-hero-live">
-                                <span></span>
-                                {isTracking ? "GPS LIVE" : "DRIVER ONLINE"}
-                            </span>
-                        </div>
-                    </div>
-
-                    <div className="driver-hero-visual" aria-hidden="true">
-                        <div className="driver-sky-glow"></div>
-                        <div className="driver-hero-signal signal-one"></div>
-                        <div className="driver-hero-signal signal-two"></div>
-                        <div className="driver-hero-signal signal-three"></div>
-
-                        <div className="driver-road">
-                            <div className="driver-road-line"></div>
-                            <div className="driver-road-line"></div>
-                            <div className="driver-road-line"></div>
-                            <div className="driver-road-line"></div>
-                            <div className="driver-road-line"></div>
-                            <div className="driver-road-line"></div>
-                        </div>
-
-                        <div className="driver-moving-bus">
-                            <svg
-                                className="driver-bus-svg"
-                                viewBox="0 0 260 125"
-                                xmlns="http://www.w3.org/2000/svg"
-                            >
-                                <defs>
-                                    <linearGradient
-                                        id="busBodyGradient"
-                                        x1="0"
-                                        y1="0"
-                                        x2="1"
-                                        y2="1"
-                                    >
-                                        <stop offset="0%" stopColor="#ffffff" />
-                                        <stop offset="100%" stopColor="#d9f5e5" />
-                                    </linearGradient>
-
-                                    <linearGradient
-                                        id="busWindowGradient"
-                                        x1="0"
-                                        y1="0"
-                                        x2="0"
-                                        y2="1"
-                                    >
-                                        <stop offset="0%" stopColor="#174d43" />
-                                        <stop offset="100%" stopColor="#092e2b" />
-                                    </linearGradient>
-                                </defs>
-
-                                <ellipse
-                                    cx="132"
-                                    cy="111"
-                                    rx="105"
-                                    ry="8"
-                                    fill="rgba(0,0,0,0.22)"
-                                />
-
-                                <path
-                                    d="M28 25 Q28 15 42 15 H202 Q222 15 229 35 L244 79 Q248 89 238 94 H20 Q12 94 15 83 Z"
-                                    fill="url(#busBodyGradient)"
-                                />
-
-                                <path
-                                    d="M38 25 H197 Q210 25 215 40 L225 67 H30 Z"
-                                    fill="url(#busWindowGradient)"
-                                />
-
-                                <path d="M42 30 H83 V63 H34 Z" fill="#3b766c" opacity="0.75" />
-                                <path d="M89 30 H130 V63 H89 Z" fill="#3b766c" opacity="0.75" />
-                                <path d="M136 30 H177 V63 H136 Z" fill="#3b766c" opacity="0.75" />
-                                <path d="M183 30 H197 Q207 30 211 42 L219 63 H183 Z" fill="#3b766c" opacity="0.75" />
-                                <path d="M28 70 H228 L237 85 Q240 92 231 94 H21 Q15 94 18 86 Z" fill="#0da875" />
-
-                                <rect x="100" y="73" width="65" height="14" rx="4" fill="#075b43" />
-
-                                <text
-                                    x="132"
-                                    y="83"
-                                    textAnchor="middle"
-                                    fontSize="9"
-                                    fontWeight="800"
-                                    fill="#ffffff"
-                                >
-                                    DIU TRANSPORT
-                                </text>
-
-                                <rect x="21" y="73" width="7" height="12" rx="2" fill="#ffdb83" />
-                                <rect x="230" y="72" width="8" height="13" rx="2" fill="#fff2bc" />
-
-                                <g className="driver-bus-wheel">
-                                    <circle cx="65" cy="94" r="16" fill="#102d28" />
-                                    <circle cx="65" cy="94" r="8" fill="#b8d0c4" />
-                                    <circle cx="65" cy="94" r="3" fill="#52796b" />
-                                </g>
-
-                                <g className="driver-bus-wheel">
-                                    <circle cx="197" cy="94" r="16" fill="#102d28" />
-                                    <circle cx="197" cy="94" r="8" fill="#b8d0c4" />
-                                    <circle cx="197" cy="94" r="3" fill="#52796b" />
-                                </g>
-                            </svg>
-
-                            <div className="driver-headlight-glow"></div>
-                        </div>
-
-                        <div className="driver-road-label">
-                            <span className="driver-road-label-dot"></span>
-                            ON THE ROAD
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section className="driver-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            YOUR ASSIGNED VEHICLE
-                        </span>
-
-                        <h2>{bus.busNumber} — {bus.busName}</h2>
-                    </div>
-
-                    <span className="driver-status-badge">
-                        {bus.isActive ? "Active Bus" : "Inactive"}
-                    </span>
-                </div>
-
-                <div className="driver-information-grid">
-                    <div className="driver-information-item">
-                        <span>Destination</span>
-                        <strong>{bus.destination?.name || "Not assigned"}</strong>
-                    </div>
-
-                    <div className="driver-information-item">
-                        <span>Total Seats</span>
-                        <strong>{bus.totalSeats ?? "Not available"}</strong>
-                    </div>
-
-                    <div className="driver-information-item">
-                        <span>Reserved Faculty/Admin Seats</span>
-                        <strong>{bus.reservedSeats ?? 6}</strong>
-                    </div>
-                </div>
-            </section>
-
-            <section className="driver-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            DAILY OPERATIONS
-                        </span>
-                        <h2>Today's Trips</h2>
-                        <p>
-                            Select a trip to manage boarding and journey status.
-                        </p>
-                    </div>
-
-                    <span className="driver-count-badge">
-                        {trips.length} Trips
-                    </span>
-                </div>
-
-                {tripsLoading && (
-                    <p className="driver-empty-state">
-                        Loading today's trips...
-                    </p>
-                )}
-
-                {tripsError && (
-                    <p className="driver-error" role="alert">
-                        {tripsError}
-                    </p>
-                )}
-
-                {!tripsLoading && !tripsError && trips.length === 0 && (
-                    <div className="driver-empty-state">
-                        <strong>No trips found for today</strong>
-                        <p>
-                            Ask the Transport Admin to generate today's trips
-                            from the active schedules.
-                        </p>
-                        <button
-                            type="button"
-                            className="driver-button driver-button-primary"
-                            onClick={function () {
-                                loadDriverTrips();
-                            }}
-                        >
-                            Refresh Trips
-                        </button>
-                    </div>
-                )}
-
-                {trips.length > 0 && (
+        <DashboardLayout
+            user={user}
+            onLogout={onLogout}
+            portalLabel={PORTAL_LABELS.driver}
+        >
+        <div className="drv-page">
+            <DashboardPhotoBanner
+                eyebrow="DIU TransportX · Driver Portal"
+                title="Your journey, your dashboard."
+                description="Manage your assigned bus, monitor student boarding, manage trips, and share your GPS location with passengers."
+                meta={
                     <>
-                        <div className="driver-form-group">
-                            <label htmlFor="driver-trip-select">
-                                Select Trip
-                            </label>
+                        <span className="txd-chip">{bus.busNumber}</span>
+                        <span className="txd-chip">{bus.busName}</span>
+                        <span className={`txd-chip${isTracking ? " txd-chip--live" : ""}`}>
+                            <span className="txd-chip-dot" aria-hidden="true"></span>
+                            {isTracking ? "GPS LIVE" : "DRIVER ONLINE"}
+                        </span>
+                    </>
+                }
+            />
 
-                            <select
-                                id="driver-trip-select"
-                                className="driver-select"
-                                value={selectedTripId}
-                                onChange={function (event) {
-                                    setSelectedTripId(event.target.value);
-                                    setMessage("");
-                                    setError("");
-                                }}
-                            >
-                                {trips.map(function (trip) {
-                                    return (
-                                        <option
-                                            key={trip._id}
-                                            value={trip._id}
-                                        >
-                                            {trip.departureTime} — {trip.route?.routeNumber || "Route"} — {trip.direction === "to_diu" ? "Towards DIU" : "From DIU"}
-                                        </option>
-                                    );
-                                })}
-                            </select>
-                        </div>
+            {(message || error) && (
+                <div className="drv-feedback">
+                    {message && (
+                        <DashboardFeedback tone="success">{message}</DashboardFeedback>
+                    )}
+                    {error && (
+                        <DashboardFeedback tone="error">{error}</DashboardFeedback>
+                    )}
+                </div>
+            )}
 
-                        {selectedTrip && (
-                            <>
-                                <div className="driver-information-grid">
-                                    <div className="driver-information-item">
-                                        <span>Route</span>
-                                        <strong>
-                                            {selectedTrip.route?.routeNumber || "Not available"}
-                                            {" — "}
-                                            {selectedTrip.route?.routeName || ""}
-                                        </strong>
-                                    </div>
+            <div className="drv-columns">
+                <div className="drv-col">
+                    <Section
+                        id="drv-trips"
+                        className="drv-area-trips"
+                        title="Today's Trips"
+                        description="Select a trip to manage boarding and journey status."
+                        actions={<StatusBadge tone="info">{trips.length} Trips</StatusBadge>}
+                    >
+                        {tripsLoading && (
+                            <DashboardState
+                                variant="loading"
+                                compact
+                                title="Loading today's trips..."
+                            />
+                        )}
 
-                                    <div className="driver-information-item">
-                                        <span>Departure Time</span>
-                                        <strong>{selectedTrip.departureTime}</strong>
-                                    </div>
+                        {tripsError && (
+                            <DashboardFeedback tone="error">{tripsError}</DashboardFeedback>
+                        )}
 
-                                    <div className="driver-information-item">
-                                        <span>Direction</span>
-                                        <strong>
-                                            {selectedTrip.direction === "to_diu"
-                                                ? "Towards DIU"
-                                                : "From DIU"}
-                                        </strong>
-                                    </div>
-
-                                    <div className="driver-information-item">
-                                        <span>Trip Status</span>
-                                        <strong>
-                                            {selectedTrip.status.replace("_", " ").toUpperCase()}
-                                        </strong>
-                                    </div>
-                                </div>
-
-                                <div className="driver-stat-grid">
-                                    <div className="driver-stat-card">
-                                        <span>Student Capacity</span>
-                                        <strong>
-                                            {selectedTrip.occupancy?.studentCapacity ?? studentCapacity}
-                                        </strong>
-                                    </div>
-
-                                    <div className="driver-stat-card">
-                                        <span>Students On Board</span>
-                                        <strong>
-                                            {selectedTrip.occupancy?.studentOccupancy ?? 0}
-                                        </strong>
-                                    </div>
-
-                                    <div className="driver-stat-card">
-                                        <span>Available Seats</span>
-                                        <strong>
-                                            {selectedTrip.occupancy?.availableStudentSeats ?? studentCapacity}
-                                        </strong>
-                                    </div>
-                                </div>
-
-                                {getNextAction(selectedTrip.status) && (
-                                    <button
-                                        type="button"
-                                        className={
-                                            selectedTrip.status === "in_progress"
-                                                ? "driver-button driver-button-stop"
-                                                : "driver-button driver-button-primary"
-                                        }
+                        {!tripsLoading && !tripsError && trips.length === 0 && (
+                            <DashboardState
+                                variant="empty"
+                                compact
+                                title="No trips found for today"
+                                message="Ask the Transport Admin to generate today's trips from the active schedules."
+                                action={
+                                    <Button
+                                        variant="primary"
+                                        icon="refresh"
                                         onClick={function () {
-                                            handleTripStatusChange(
-                                                getNextAction(selectedTrip.status).nextStatus
-                                            );
+                                            loadDriverTrips();
                                         }}
-                                        disabled={tripActionLoading}
                                     >
-                                        {tripActionLoading
-                                            ? "Updating Trip..."
-                                            : getNextAction(selectedTrip.status).label}
-                                    </button>
-                                )}
+                                        Refresh Trips
+                                    </Button>
+                                }
+                            />
+                        )}
 
-                                {selectedTrip.status === "completed" && (
-                                    <p className="driver-message">
-                                        This trip has been completed.
-                                    </p>
-                                )}
+                        {trips.length > 0 && (
+                            <>
+                                <div className="txd-field drv-trip-select">
+                                    <label className="txd-field-label" htmlFor="driver-trip-select">
+                                        Select Trip
+                                    </label>
+                                    <select
+                                        id="driver-trip-select"
+                                        value={selectedTripId}
+                                        onChange={function (event) {
+                                            setSelectedTripId(event.target.value);
+                                            setMessage("");
+                                            setError("");
+                                        }}
+                                    >
+                                        {trips.map(function (trip) {
+                                            return (
+                                                <option
+                                                    key={trip._id}
+                                                    value={trip._id}
+                                                >
+                                                    {trip.departureTime} — {trip.route?.routeNumber || "Route"} — {trip.direction === "to_diu" ? "Towards DIU" : "From DIU"}
+                                                </option>
+                                            );
+                                        })}
+                                    </select>
+                                </div>
 
-                                {selectedTrip.status === "cancelled" && (
-                                    <p className="driver-error">
-                                        This trip has been cancelled.
-                                    </p>
+                                {selectedTrip && (
+                                    <div className="drv-trip">
+                                        <div className="drv-trip-head">
+                                            <div>
+                                                <p className="drv-trip-route">
+                                                    {selectedTrip.route?.routeNumber || "Not available"}
+                                                    {" — "}
+                                                    {selectedTrip.route?.routeName || ""}
+                                                </p>
+                                                <p className="drv-trip-meta">
+                                                    <span>
+                                                        <Icon name="calendar" size={16} />
+                                                        Departure {selectedTrip.departureTime}
+                                                    </span>
+                                                    <span>
+                                                        <Icon name="route" size={16} />
+                                                        {selectedTrip.direction === "to_diu"
+                                                            ? "Towards DIU"
+                                                            : "From DIU"}
+                                                    </span>
+                                                </p>
+                                            </div>
+                                            <div className="drv-trip-status">
+                                                <span className="drv-label">Trip Status</span>
+                                                <StatusBadge tone={TRIP_STATUS_TONES[selectedTrip.status] || "neutral"}>
+                                                    {selectedTrip.status.replace("_", " ").toUpperCase()}
+                                                </StatusBadge>
+                                            </div>
+                                        </div>
+
+                                        {currentStepIndex >= 0 && (
+                                            <ol className="drv-steps" aria-label="Trip progress">
+                                                {TRIP_STEPS.map(function (step, index) {
+                                                    const state = index < currentStepIndex
+                                                        ? "is-done"
+                                                        : index === currentStepIndex
+                                                            ? "is-current"
+                                                            : "";
+                                                    return (
+                                                        <li
+                                                            key={step.status}
+                                                            className={`drv-step ${state}`.trim()}
+                                                            aria-current={index === currentStepIndex ? "step" : undefined}
+                                                        >
+                                                            <span className="drv-step-dot" aria-hidden="true" />
+                                                            <span className="drv-step-label">{step.label}</span>
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ol>
+                                        )}
+
+                                        <div className="drv-trip-occupancy">
+                                            <div className="drv-occupancy-figures">
+                                                <div>
+                                                    <span className="drv-label">Student Capacity</span>
+                                                    <strong>{tripCapacity}</strong>
+                                                </div>
+                                                <div>
+                                                    <span className="drv-label">Students On Board</span>
+                                                    <strong>{tripOnBoard}</strong>
+                                                </div>
+                                                <div>
+                                                    <span className="drv-label">Available Seats</span>
+                                                    <strong>{tripAvailable}</strong>
+                                                </div>
+                                            </div>
+                                            <div className="drv-meter" aria-hidden="true">
+                                                <span style={{ width: `${tripFill}%` }} />
+                                            </div>
+                                        </div>
+
+                                        {nextAction && (
+                                            <div className="drv-trip-action">
+                                                <Button
+                                                    variant="primary"
+                                                    icon={selectedTrip.status === "in_progress" ? "check" : "arrowRight"}
+                                                    iconPosition={selectedTrip.status === "in_progress" ? "start" : "end"}
+                                                    loading={tripActionLoading}
+                                                    onClick={function () {
+                                                        handleTripStatusChange(nextAction.nextStatus);
+                                                    }}
+                                                >
+                                                    {tripActionLoading
+                                                        ? "Updating Trip..."
+                                                        : nextAction.label}
+                                                </Button>
+                                            </div>
+                                        )}
+
+                                        {selectedTrip.status === "completed" && (
+                                            <DashboardFeedback tone="success">
+                                                This trip has been completed.
+                                            </DashboardFeedback>
+                                        )}
+
+                                        {selectedTrip.status === "cancelled" && (
+                                            <DashboardFeedback tone="error">
+                                                This trip has been cancelled.
+                                            </DashboardFeedback>
+                                        )}
+                                    </div>
                                 )}
                             </>
                         )}
-                    </>
-                )}
-            </section>
+                    </Section>
 
-            <section className="driver-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            QR BOARDING
-                        </span>
+                    <Section
+                        id="drv-boarding"
+                        className="drv-area-boarding"
+                        title="Successful Boarding Records"
+                        description="Passengers who successfully scan the bus QR code for the selected trip appear here."
+                        actions={<StatusBadge tone="success">{boardings.length} Passengers</StatusBadge>}
+                    >
+                        {selectedTripId && boardingsLoading && boardings.length === 0 && (
+                            <DashboardState
+                                variant="loading"
+                                compact
+                                title="Loading boarding records..."
+                            />
+                        )}
 
-                        <h2>Successful Boarding Records</h2>
+                        {boardingsError && (
+                            <DashboardFeedback tone="error">{boardingsError}</DashboardFeedback>
+                        )}
 
-                        <p>
-                            Passengers who successfully scan the bus QR code
-                            for the selected trip appear here.
-                        </p>
-                    </div>
+                        {!boardingsLoading &&
+                            !boardingsError &&
+                            selectedTripId &&
+                            boardings.length === 0 && (
+                                <DashboardState
+                                    variant="empty"
+                                    compact
+                                    title="No boarding records yet"
+                                    message="Successful QR scans for this trip will appear here."
+                                />
+                            )}
 
-                    <span className="driver-count-badge">
-                        {boardings.length} Passengers
-                    </span>
+                        {!selectedTripId && (
+                            <DashboardState
+                                variant="empty"
+                                compact
+                                message="Select a trip to view its boarding records."
+                            />
+                        )}
+
+                        {boardings.length > 0 && (
+                            <DataTable
+                                caption="Successful boarding records"
+                                columns={boardingColumns}
+                                rows={boardings}
+                                getRowKey={function (boarding) {
+                                    return boarding.id;
+                                }}
+                            />
+                        )}
+                    </Section>
                 </div>
 
-                {selectedTripId && boardingsLoading && boardings.length === 0 && (
-                    <p className="driver-empty-state">
-                        Loading boarding records...
-                    </p>
-                )}
+                <div className="drv-col drv-col--side">
+                    <Section
+                        id="drv-gps"
+                        className="drv-area-gps"
+                        title="Live Bus Tracking"
+                        description="Select your journey direction before starting continuous GPS sharing."
+                        actions={
+                            <StatusBadge tone={mapLocation.isLocationSharing ? "success" : "neutral"}>
+                                {mapLocation.isLocationSharing
+                                    ? "GPS Sharing Active"
+                                    : "GPS Offline"}
+                            </StatusBadge>
+                        }
+                    >
+                        {isTracking && (
+                            <div className="drv-live driver-tracking-notice" role="status">
+                                <span className="drv-live-dot" aria-hidden="true"></span>
+                                Live GPS tracking is active. Your location is being shared.
+                            </div>
+                        )}
 
-                {boardingsError && (
-                    <p className="driver-error" role="alert">
-                        {boardingsError}
-                    </p>
-                )}
-
-                {!boardingsLoading &&
-                    !boardingsError &&
-                    selectedTripId &&
-                    boardings.length === 0 && (
-                        <div className="driver-empty-state">
-                            <span className="driver-empty-icon">⌁</span>
-                            <strong>No boarding records yet</strong>
-                            <p>
-                                Successful QR scans for this trip will appear here.
-                            </p>
+                        <div className="txd-field">
+                            <label className="txd-field-label" htmlFor="bus-direction">
+                                Route Direction
+                            </label>
+                            <select
+                                id="bus-direction"
+                                value={direction}
+                                onChange={function (event) {
+                                    setDirection(event.target.value);
+                                    setMessage("");
+                                    setError("");
+                                }}
+                                disabled={isTracking || saving}
+                            >
+                                <option value="">Select direction</option>
+                                <option value="to_diu">Towards DIU</option>
+                                <option value="from_diu">From DIU</option>
+                            </select>
                         </div>
-                    )}
 
-                {!selectedTripId && (
-                    <p className="driver-empty-state">
-                        Select a trip to view its boarding records.
-                    </p>
-                )}
+                        <div className="drv-gps-action">
+                            {!isTracking ? (
+                                <Button
+                                    variant="primary"
+                                    icon="gps"
+                                    onClick={handleStartTracking}
+                                    disabled={saving || !direction}
+                                >
+                                    Start Live Tracking
+                                </Button>
+                            ) : (
+                                <Button
+                                    variant="danger"
+                                    icon="close"
+                                    onClick={handleStopTracking}
+                                    disabled={saving}
+                                >
+                                    {saving ? "Stopping..." : "Stop Live Tracking"}
+                                </Button>
+                            )}
+                        </div>
 
-                {boardings.length > 0 && (
-                    <div className="driver-table-wrapper">
-                        <table className="driver-table">
-                            <thead>
-                                <tr>
-                                    <th>Passenger Name</th>
-                                    <th>Student ID</th>
-                                    <th>Passenger Type</th>
-                                    <th>Boarding Time</th>
-                                </tr>
-                            </thead>
+                        <div className="drv-subsection">
+                            <h3 className="drv-subtitle">GPS Information</h3>
+                            <dl className="drv-details">
+                                <div>
+                                    <dt>GPS Status</dt>
+                                    <dd>{mapLocation.status || "offline"}</dd>
+                                </div>
+                                <div>
+                                    <dt>Route Direction</dt>
+                                    <dd>{formatDirection(mapLocation.direction)}</dd>
+                                </div>
+                                <div>
+                                    <dt>Latitude</dt>
+                                    <dd>{mapLocation.latitude ?? "Not available"}</dd>
+                                </div>
+                                <div>
+                                    <dt>Longitude</dt>
+                                    <dd>{mapLocation.longitude ?? "Not available"}</dd>
+                                </div>
+                                <div className="drv-details-wide">
+                                    <dt>Last GPS Update</dt>
+                                    <dd>
+                                        {mapLocation.updatedAt
+                                            ? formatDateTime(mapLocation.updatedAt)
+                                            : "Not available"}
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
 
-                            <tbody>
-                                {boardings.map(function (boarding) {
-                                    return (
-                                        <tr key={boarding.id}>
-                                            <td>{boarding.passengerName}</td>
-                                            <td>
-                                                {boarding.studentId || "Not available"}
-                                            </td>
-                                            <td>
-                                                {boarding.passengerType || "Not available"}
-                                            </td>
-                                            <td>
-                                                {formatDateTime(boarding.boardedAt)}
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-            </section>
+                        <div className="drv-subsection">
+                            <h3 className="drv-subtitle">Update Parked Location</h3>
+                            <p className="drv-subtext">
+                                Save your phone's current GPS position once when
+                                your bus is parked.
+                            </p>
+                            <Button
+                                variant="secondary"
+                                icon="pin"
+                                onClick={handleParkedLocation}
+                                disabled={saving || isTracking}
+                            >
+                                {saving ? "Updating Location..." : "Get Parked Location"}
+                            </Button>
+                        </div>
+                    </Section>
 
-            <section className="driver-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            TRIP OCCUPANCY
-                        </span>
-                        <h2>Seat Availability</h2>
-                    </div>
-                </div>
-
-                <div className="driver-stat-grid">
-                    <div className="driver-stat-card">
-                        <span>Total Bus Seats</span>
-                        <strong>{tripOccupancy?.totalSeats ?? bus.totalSeats}</strong>
-                    </div>
-
-                    <div className="driver-stat-card">
-                        <span>Reserved Faculty/Admin Seats</span>
-                        <strong>
-                            {tripOccupancy?.reservedFacultySeats ?? bus.reservedSeats ?? 6}
-                        </strong>
-                    </div>
-
-                    <div className="driver-stat-card">
-                        <span>Student Capacity</span>
-                        <strong>{studentCapacity}</strong>
-                    </div>
-
-                    <div className="driver-stat-card">
-                        <span>Students On Board</span>
-                        <strong>{studentOccupancy}</strong>
-                    </div>
-
-                    <div className="driver-stat-card">
-                        <span>Faculty On Board</span>
-                        <strong>{tripOccupancy?.facultyOccupancy ?? 0}</strong>
-                    </div>
-
-                    <div className="driver-stat-card">
-                        <span>Available Student Seats</span>
-                        <strong>{availableStudentSeats}</strong>
-                    </div>
-                </div>
-            </section>
-
-            <section className="driver-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            LOCATION DETAILS
-                        </span>
-                        <h2>GPS Information</h2>
-                    </div>
-
-                    <span className={
-                        mapLocation.isLocationSharing
-                            ? "driver-gps-badge gps-active"
-                            : "driver-gps-badge"
-                    }>
-                        {mapLocation.isLocationSharing
-                            ? "GPS Sharing Active"
-                            : "GPS Offline"}
-                    </span>
-                </div>
-
-                <div className="driver-gps-grid">
-                    <div className="driver-information-item">
-                        <span>GPS Status</span>
-                        <strong>{mapLocation.status || "offline"}</strong>
-                    </div>
-
-                    <div className="driver-information-item">
-                        <span>Route Direction</span>
-                        <strong>
-                            {mapLocation.direction === "to_diu"
-                                ? "Towards DIU"
-                                : mapLocation.direction === "from_diu"
-                                    ? "From DIU"
-                                    : "Not selected"}
-                        </strong>
-                    </div>
-
-                    <div className="driver-information-item">
-                        <span>Latitude</span>
-                        <strong>{mapLocation.latitude ?? "Not available"}</strong>
-                    </div>
-
-                    <div className="driver-information-item">
-                        <span>Longitude</span>
-                        <strong>{mapLocation.longitude ?? "Not available"}</strong>
-                    </div>
-
-                    <div className="driver-information-item driver-gps-update">
-                        <span>Last GPS Update</span>
-                        <strong>
-                            {mapLocation.updatedAt
-                                ? formatDateTime(mapLocation.updatedAt)
-                                : "Not available"}
-                        </strong>
-                    </div>
-                </div>
-            </section>
-
-            <section className="driver-panel driver-action-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            PARKING LOCATION
-                        </span>
-
-                        <h2>Update Parked Location</h2>
-
-                        <p>
-                            Save your phone's current GPS position once when
-                            your bus is parked.
-                        </p>
-                    </div>
-
-                    <span className="driver-action-icon">⌖</span>
-                </div>
-
-                <button
-                    type="button"
-                    className="driver-button driver-button-primary"
-                    onClick={handleParkedLocation}
-                    disabled={saving || isTracking}
-                >
-                    {saving ? "Updating Location..." : "Get Parked Location"}
-                </button>
-            </section>
-
-            <section className="driver-panel driver-action-panel">
-                <div className="driver-panel-heading">
-                    <div>
-                        <span className="driver-panel-label">
-                            LIVE GPS
-                        </span>
-
-                        <h2>Live Bus Tracking</h2>
-
-                        <p>
-                            Select your journey direction before starting
-                            continuous GPS sharing.
-                        </p>
-                    </div>
-
-                    <span className="driver-action-icon">◎</span>
-                </div>
-
-                <div className="driver-form-group">
-                    <label htmlFor="bus-direction">
-                        Route Direction
-                    </label>
-
-                    <select
-                        id="bus-direction"
-                        className="driver-select"
-                        value={direction}
-                        onChange={function (event) {
-                            setDirection(event.target.value);
-                            setMessage("");
-                            setError("");
-                        }}
-                        disabled={isTracking || saving}
+                    <Section
+                        id="drv-seats"
+                        className="drv-area-seats"
+                        title="Seat Availability"
                     >
-                        <option value="">Select direction</option>
-                        <option value="to_diu">Towards DIU</option>
-                        <option value="from_diu">From DIU</option>
-                    </select>
+                        <div className="drv-stat-grid">
+                            <StatCard
+                                label="Total Bus Seats"
+                                value={tripOccupancy?.totalSeats ?? bus.totalSeats}
+                            />
+                            <StatCard
+                                label="Reserved Faculty/Admin Seats"
+                                value={tripOccupancy?.reservedFacultySeats ?? bus.reservedSeats ?? 6}
+                            />
+                            <StatCard
+                                label="Student Capacity"
+                                value={studentCapacity}
+                            />
+                            <StatCard
+                                label="Students On Board"
+                                value={studentOccupancy}
+                                tone="info"
+                            />
+                            <StatCard
+                                label="Faculty On Board"
+                                value={tripOccupancy?.facultyOccupancy ?? 0}
+                            />
+                            <StatCard
+                                label="Available Student Seats"
+                                value={availableStudentSeats}
+                                tone="success"
+                            />
+                        </div>
+                    </Section>
+
+                    <Section
+                        id="drv-vehicle"
+                        className="drv-area-vehicle"
+                        title={`${bus.busNumber} — ${bus.busName}`}
+                        description="Your assigned vehicle"
+                        actions={
+                            <StatusBadge tone={bus.isActive ? "success" : "error"}>
+                                {bus.isActive ? "Active Bus" : "Inactive"}
+                            </StatusBadge>
+                        }
+                    >
+                        <dl className="drv-details">
+                            <div className="drv-details-wide">
+                                <dt>Destination</dt>
+                                <dd>{bus.destination?.name || "Not assigned"}</dd>
+                            </div>
+                            <div>
+                                <dt>Total Seats</dt>
+                                <dd>{bus.totalSeats ?? "Not available"}</dd>
+                            </div>
+                            <div>
+                                <dt>Reserved Faculty/Admin Seats</dt>
+                                <dd>{bus.reservedSeats ?? 6}</dd>
+                            </div>
+                        </dl>
+                    </Section>
                 </div>
-
-                {!isTracking ? (
-                    <button
-                        type="button"
-                        className="driver-button driver-button-primary"
-                        onClick={handleStartTracking}
-                        disabled={saving || !direction}
-                    >
-                        Start Live Tracking
-                    </button>
-                ) : (
-                    <button
-                        type="button"
-                        className="driver-button driver-button-stop"
-                        onClick={handleStopTracking}
-                        disabled={saving}
-                    >
-                        {saving ? "Stopping..." : "Stop Live Tracking"}
-                    </button>
-                )}
-
-                {isTracking && (
-                    <div className="driver-tracking-notice" role="status">
-                        <span className="driver-live-dot"></span>
-                        Live GPS tracking is active. Your location is being shared.
-                    </div>
-                )}
-            </section>
-
-            {message && (
-                <p className="driver-message" role="status">
-                    {message}
-                </p>
-            )}
-
-            {error && (
-                <p className="driver-error" role="alert">
-                    {error}
-                </p>
-            )}
-        </main>
+            </div>
+        </div>
+        </DashboardLayout>
     );
 }
 

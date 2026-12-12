@@ -144,8 +144,11 @@ const busSchema = new mongoose.Schema(
     }
 );
 
+// Only a new bus gets a token here. qrToken is select: false, so on a loaded bus
+// it can look missing when it is only hidden, and replacing it would invalidate
+// the printed QR code.
 busSchema.pre("validate", function () {
-    if (!this.qrToken) {
+    if (this.isNew && !this.qrToken) {
         this.qrToken = crypto.randomBytes(32).toString("hex");
     }
 });

@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 const Schedule = require("../models/Schedule");
 const Route = require("../models/Route");
 const Bus = require("../models/Bus");
+const FacultyReservation = require("../models/FacultyReservation");
+const { getDirectionError } = require("../utils/routeStops");
 
 function validateScheduleData(data) {
     const {
@@ -89,6 +91,40 @@ async function validateRouteAndBus(routeId, busId) {
     };
 }
 
+async function getScheduleConflictError(
+    bus,
+    departureTime,
+    dayType,
+    currentScheduleId
+) {
+    const filter = {
+        bus: bus._id,
+        departureTime,
+        dayType,
+        isActive: true
+    };
+
+    if (currentScheduleId) {
+        filter._id = {
+            $ne: currentScheduleId
+        };
+    }
+
+    const conflict = await Schedule.findOne(filter)
+        .populate("route", "routeNumber routeName");
+
+    if (!conflict) {
+        return null;
+    }
+
+    const dayLabel = dayType === "friday" ? "Fridays" : "regular days";
+    const routeLabel = conflict.route
+        ? ` for route ${conflict.route.routeNumber} (${conflict.route.routeName})`
+        : "";
+
+    return `Bus ${bus.busNumber} already has an active schedule at ${departureTime} on ${dayLabel}${routeLabel}`;
+}
+
 async function createSchedule(req, res, next) {
     try {
         const {
@@ -128,6 +164,28 @@ async function createSchedule(req, res, next) {
             return res.status(404).json({
                 success: false,
                 message: references.message
+            });
+        }
+
+        const directionError = getDirectionError(references.route, direction);
+
+        if (directionError) {
+            return res.status(400).json({
+                success: false,
+                message: directionError
+            });
+        }
+
+        const conflictError = await getScheduleConflictError(
+            references.bus,
+            departureTime,
+            dayType
+        );
+
+        if (conflictError) {
+            return res.status(409).json({
+                success: false,
+                message: conflictError
             });
         }
 
@@ -314,6 +372,51 @@ async function updateSchedule(req, res, next) {
             return res.status(404).json({
                 success: false,
                 message: references.message
+            });
+        }
+
+        const updatedDirection = req.body.direction ?? schedule.direction;
+        const directionChanged = updatedDirection !== schedule.direction;
+        const routeChanged = !references.route._id.equals(schedule.route);
+
+        if (routeChanged || directionChanged) {
+            const directionError = getDirectionError(
+                references.route,
+                updatedDirection
+            );
+
+            if (directionError) {
+                return res.status(400).json({
+                    success: false,
+                    message: directionError
+                });
+            }
+        }
+
+        if (directionChanged) {
+            const reservation = await FacultyReservation.exists({
+                schedule: schedule._id
+            });
+
+            if (reservation) {
+                return res.status(409).json({
+                    success: false,
+                    message: "Schedule direction cannot be changed because faculty reservations are associated with this schedule"
+                });
+            }
+        }
+
+        const conflictError = await getScheduleConflictError(
+            references.bus,
+            req.body.departureTime ?? schedule.departureTime,
+            req.body.dayType ?? schedule.dayType,
+            schedule._id
+        );
+
+        if (conflictError) {
+            return res.status(409).json({
+                success: false,
+                message: conflictError
             });
         }
 

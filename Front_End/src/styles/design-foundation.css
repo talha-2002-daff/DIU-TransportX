@@ -1,0 +1,278 @@
+/* =========================================================
+   DIU TRANSPORTX — DESIGN FOUNDATION (Phase 1)
+
+   Loaded LAST (see src/main.jsx), after every existing
+   stylesheet, so equal-specificity rules here win by source
+   order. No !important is used anywhere in this file.
+
+   Scope (Phase 1 only):
+     1. Legacy variable re-mapping to the new tokens
+     2. Base typography (Inter body, Plus Jakarta Sans headings)
+     3. Page background, text colour, selection
+     4. Visible keyboard focus indicators
+     5. Disabled-state cursor consistency
+     6. Contrast corrections for low-contrast secondary text
+        (colour only — no size, spacing or layout changes)
+
+   Deliberately NOT done here (later phases):
+     - component restyling (buttons, inputs, badges, tables)
+     - font-size increases on compact UI (badges, table
+       headers, buttons) — these affect table widths/layout
+     - heading colours at element level (some headings
+       inherit white from dark banners)
+   ========================================================= */
+
+
+/* ---------------------------------------------------------
+   1. LEGACY VARIABLE RE-MAPPING
+   The existing stylesheets reference --text, --shadow,
+   --shadow-hover and --radius. Re-pointing them updates those
+   rules without editing the original files.
+   --------------------------------------------------------- */
+
+:root {
+    font-family: var(--tx-font-body);
+    color: var(--tx-text-primary);
+    background: var(--tx-color-bg);
+
+    --primary: var(--tx-green-600);
+    --primary-dark: var(--tx-green-700);
+    --primary-light: var(--tx-green-50);
+    --text: var(--tx-text-primary);
+    --muted: var(--tx-text-muted);
+    --border: var(--tx-color-border);
+    --surface: var(--tx-color-surface);
+    --shadow: var(--tx-shadow-md);
+    --shadow-hover: var(--tx-shadow-lg);
+    --radius: var(--tx-radius-lg);
+}
+
+
+/* ---------------------------------------------------------
+   2. BASE TYPOGRAPHY
+   Body/UI text: Inter. Headings: Plus Jakarta Sans.
+   Root font-size is intentionally left at the browser
+   default (16px) so no existing text becomes smaller.
+   --------------------------------------------------------- */
+
+body {
+    color: var(--text);
+    font-family: var(--tx-font-body);
+    background: var(--tx-color-bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+    font-family: var(--tx-font-heading);
+    line-height: var(--tx-leading-tight);
+}
+
+/* Readable default line-height for running text.
+   Element-level only: any existing class that sets its own
+   line-height keeps it. */
+p,
+li {
+    line-height: var(--tx-leading-normal);
+}
+
+/* Tabular figures keep numeric table columns aligned. */
+table {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Containers that previously forced Plus Jakarta Sans onto
+   ALL of their text (paragraphs, buttons, inputs). Body text
+   inside them now uses Inter; their headings stay in Plus
+   Jakarta Sans via the heading rule above or their own
+   explicit declarations. Same selectors as landing.css /
+   admin.css / faculty.css, so they win by source order. */
+.landing-page,
+.dashboard,
+.faculty-view-heading,
+.faculty-home-info > div {
+    font-family: var(--tx-font-body);
+}
+
+::selection {
+    color: var(--tx-text-primary);
+    background: var(--tx-green-100);
+}
+
+
+/* ---------------------------------------------------------
+   3. KEYBOARD FOCUS INDICATORS
+   Generic rule: same specificity as the existing
+   button/input/select:focus-visible rules in global.css and
+   App.css (which used a 20%-opacity ring), now opaque.
+   --------------------------------------------------------- */
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+    outline: var(--tx-focus-width) solid var(--tx-focus-color);
+    outline-offset: var(--tx-focus-offset);
+}
+
+/* Restore the ring where existing rules remove it with
+   `outline: none`. Each selector mirrors the original selector
+   plus :focus-visible, giving equal or higher specificity than
+   the original rule. The existing :focus box-shadow styling is
+   kept; only the outline is added. */
+.admin-form-field input:focus-visible,
+.admin-form-field select:focus-visible,
+.admin-table td input:focus-visible,
+.admin-table td select:focus-visible,
+.admin-assignment select:focus-visible,
+.dashboard-route-filters select:focus-visible,
+.dashboard-search:focus-visible,
+.driver-select:focus-visible,
+.driver-button:focus-visible,
+.faculty-dashboard .dashboard-route-filters select:focus-visible,
+.faculty-dashboard .dashboard-route-filters input:focus-visible,
+.login-card input:focus-visible,
+.register-card input:focus-visible {
+    outline: var(--tx-focus-width) solid var(--tx-focus-color);
+    outline-offset: var(--tx-focus-offset);
+}
+
+/* On dark green / photo surfaces a green ring is not visible,
+   so these containers switch the ring colour to white
+   (inherited custom property — no selector changes needed). */
+.landing-navbar,
+.landing-hero,
+.landing-contact,
+.landing-footer,
+.login-page,
+.register-page,
+.dashboard-welcome,
+.faculty-hero,
+.faculty-landing-footer {
+    --tx-focus-color: var(--tx-focus-color-dark);
+}
+
+
+/* ---------------------------------------------------------
+   4. DISABLED STATES
+   global.css already dims disabled buttons/selects
+   (opacity .55 + not-allowed). Text inputs/textarea receive
+   the same cursor so the disabled state reads consistently.
+   No opacity change here (component styles handle it).
+   --------------------------------------------------------- */
+
+input:disabled,
+textarea:disabled {
+    cursor: not-allowed;
+}
+
+
+/* ---------------------------------------------------------
+   5. CONTRAST CORRECTIONS (colour only)
+   Each selector is an exact copy of the existing selector,
+   so specificity is identical and this later rule wins.
+   Original colours (in comments) measured 2.3:1 – 4.4:1.
+   White surfaces  -> --tx-text-muted     (4.76:1)
+   Page bg / tints -> --tx-text-secondary (>= 7.0:1)
+   --------------------------------------------------------- */
+
+/* Text on white cards / panels */
+.dashboard-section-heading p,                     /* #82938b 3.23 */
+.faculty-dashboard .dashboard-section-heading p,  /* #82938b 3.23 */
+.dashboard-stat span,                             /* #82938b 3.23 */
+.dashboard-bus-details strong,                    /* #71847a 3.97 */
+.driver-panel-heading p,                          /* #82938b 3.23 */
+.driver-panel > p,                                /* #778980 3.70 */
+.stat-card p,                                     /* #778b7f 3.63 */
+.section-heading p,                               /* #85958b 3.15 */
+.admin-form-field > span,                         /* #899990 2.99 */
+.admin-table td p,                                /* #8a9a90 */
+.qr-modal-description,                            /* #87978d 3.07 */
+.qr-success-animation p,                          /* #758780 3.79 */
+.faculty-service-card p,                          /* #809087 3.36 */
+.faculty-sidebar-header p,                        /* #84948b 3.19 */
+.faculty-dashboard .dashboard-bus-details p,      /* #71847a 3.97 */
+.faculty-dashboard .dashboard-map-section p,      /* #71847a 3.97 */
+.landing-feature-card p,                          /* #6b7c72 4.42 */
+.brand p {                                        /* #82938b 3.23 */
+    color: var(--tx-text-muted);
+}
+
+/* Placeholder text in admin form fields (#a0aea5, 2.26:1) */
+.admin-form-field input::placeholder {
+    color: var(--tx-text-muted);
+}
+
+/* Text on the page background or tinted panels */
+.dashboard-header p,                              /* #778980 3.70 */
+.dashboard-heading p:not(.eyebrow),               /* #7b8d82 3.51 */
+.dashboard-seat-section > p,                      /* #82938b on tint */
+.driver-information-item span,                    /* #82938b on tint */
+.driver-stat-card span,                           /* #678274 3.98 */
+.driver-empty-state,                              /* #71847a on tint */
+.driver-empty-state p,                            /* #82938b on tint */
+.driver-gps-badge,                                /* #71847a 3.72 (active state keeps green) */
+.admin-table th,                                  /* #708579 3.74 */
+.landing-section-heading p,                       /* #66786e 4.46 */
+.faculty-home-heading p,                          /* #82938b on #f7faf8 */
+.faculty-view-heading p,                          /* #82938b on #f7faf8 */
+.faculty-content-topbar span,                     /* #84948b on #f7faf8 */
+.faculty-home-info p,                             /* #71847a on green tint */
+.footer {                                         /* #91a097 2.53 */
+    color: var(--tx-text-secondary);
+}
+
+
+/* ---------------------------------------------------------
+   6. FONT-METRIC COMPENSATION (Phase 1 regression fix)
+   Inter renders the landing hero button labels ~2px wider
+   than the previous font, so at 390px the two buttons needed
+   340.5px in a 340px row and "Learn More" wrapped to its own
+   line. Within landing.css's existing mobile breakpoint only,
+   trim the column gap (14px -> 10px) and the horizontal padding
+   (24px -> 20px). Height, font, colours, border, radius and
+   flex-wrap are unchanged; desktop/tablet are not affected.
+   --------------------------------------------------------- */
+
+@media (max-width: 650px) {
+    .landing-hero-actions {
+        column-gap: 10px;   /* row-gap stays 14px if the row still wraps */
+    }
+
+    .landing-primary-button,
+    .landing-secondary-button {
+        padding-right: 20px;
+        padding-left: 20px;
+    }
+}
+
+
+/* ---------------------------------------------------------
+   7. LANDING CONTACT CARDS — TEXT CONTRAST (pre-existing issue)
+   .landing-contact-link uses `color: inherit`, and nothing
+   between it and .landing-page (color: #153b2d) sets a light
+   colour, so the icon, "Call Us"/"Email Us" and the number /
+   address rendered dark green on the dark green section
+   (measured 1.6:1 – 2.4:1). Same selector as landing.css, loaded later:
+   only the colour changes. Card background, border, size,
+   spacing, hover and focus are untouched.
+   The secondary line (<small>) keeps its slightly dimmed look but
+   goes from opacity .85 to .95: at .85 it measured 4.19:1 on the
+   lighter (hovered, right-hand) card; at .95 it is >= 4.78:1.
+   --------------------------------------------------------- */
+
+.landing-contact-link {
+    color: #ffffff;
+}
+
+.landing-contact-link small {
+    opacity: 0.95;
+}

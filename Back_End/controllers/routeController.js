@@ -1,10 +1,11 @@
 
 const mongoose = require("mongoose");
 const Route = require("../models/Route");
+const { validateRouteStops } = require("../utils/routeStops");
 
 async function createRoute(req, res, next) {
     try {
-        const { routeNumber, routeName, routeDetails } = req.body;
+        const { routeNumber, routeName, routeDetails, stops, directions } = req.body || {};
 
         if (typeof routeNumber !== "string" || !routeNumber.trim()) {
             return res.status(400).json({
@@ -33,6 +34,24 @@ async function createRoute(req, res, next) {
             });
         }
 
+        let structuredStops = {};
+
+        if (stops !== undefined || directions !== undefined) {
+            const result = validateRouteStops(stops, directions, null);
+
+            if (!result.valid) {
+                return res.status(400).json({
+                    success: false,
+                    message: result.message
+                });
+            }
+
+            structuredStops = {
+                stops: result.stops,
+                directions: result.directions
+            };
+        }
+
         const normalizedRouteNumber = routeNumber.trim().toUpperCase();
 
         const existingRoute = await Route.findOne({
@@ -51,7 +70,8 @@ async function createRoute(req, res, next) {
             routeName: routeName.trim(),
             routeDetails: routeDetails.map(function (point) {
                 return point.trim();
-            })
+            }),
+            ...structuredStops
         });
 
         return res.status(201).json({
@@ -64,6 +84,13 @@ async function createRoute(req, res, next) {
             return res.status(409).json({
                 success: false,
                 message: "This route number already exists"
+            });
+        }
+
+        if (error.name === "ValidationError") {
+            return res.status(400).json({
+                success: false,
+                message: Object.values(error.errors)[0]?.message || "Route validation failed"
             });
         }
 
@@ -122,7 +149,7 @@ async function getRouteById(req, res, next) {
 async function updateRoute(req, res, next) {
     try {
         const { id } = req.params;
-        const { routeNumber, routeName, routeDetails } = req.body;
+        const { routeNumber, routeName, routeDetails, stops, directions } = req.body || {};
 
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
@@ -198,6 +225,20 @@ async function updateRoute(req, res, next) {
             });
         }
 
+        if (stops !== undefined || directions !== undefined) {
+            const result = validateRouteStops(stops, directions, route);
+
+            if (!result.valid) {
+                return res.status(400).json({
+                    success: false,
+                    message: result.message
+                });
+            }
+
+            route.stops = result.stops;
+            route.directions = result.directions;
+        }
+
         await route.save();
 
         return res.status(200).json({
@@ -210,6 +251,13 @@ async function updateRoute(req, res, next) {
             return res.status(409).json({
                 success: false,
                 message: "This route number already exists"
+            });
+        }
+
+        if (error.name === "ValidationError") {
+            return res.status(400).json({
+                success: false,
+                message: Object.values(error.errors)[0]?.message || "Route validation failed"
             });
         }
 

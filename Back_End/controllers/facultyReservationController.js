@@ -4,6 +4,10 @@ const FacultyReservation = require("../models/FacultyReservation");
 const Schedule = require("../models/Schedule");
 const Trip = require("../models/Trip");
 const User = require("../models/User");
+const { classifyLocation } = require("../utils/locationFreshness");
+require("../models/Bus");
+require("../models/Route");
+require("../models/Destination");
 
 const BANGLADESH_OFFSET_MINUTES = 6 * 60;
 
@@ -288,6 +292,7 @@ async function getMyReservations(req, res, next) {
         })
             .populate({
                 path: "schedule",
+                select: "route bus direction departureTime",
                 populate: [
                     {
                         path: "route",
@@ -299,7 +304,6 @@ async function getMyReservations(req, res, next) {
                     }
                 ]
             })
-            .populate("trip")
             .sort({
                 travelDate: -1,
                 createdAt: -1
@@ -447,9 +451,198 @@ async function cancelReservation(req, res, next) {
     }
 }
 
+const FACULTY_TRIP_STATUSES = ["scheduled", "boarding", "in_progress", "completed"];
+const FACULTY_LIVE_TRIP_STATUSES = ["boarding", "in_progress"];
+
+function isValidCoordinate(value, limit) {
+    return typeof value === "number" &&
+        Number.isFinite(value) &&
+        Math.abs(value) <= limit;
+}
+
+function getFacultyTripDestination(trip, bus) {
+    if (trip.direction === "to_diu") {
+        return { id: null, name: "DIU", source: "direction" };
+    }
+
+    if (trip.direction === "from_diu" && bus.destination?.name) {
+        return {
+            id: bus.destination._id,
+            name: bus.destination.name,
+            source: "bus"
+        };
+    }
+
+    return null;
+}
+
+// The shared position of a boarding or in-progress trip, before its age is checked.
+function getFacultySharedPosition(trip, bus) {
+    const location = bus.mapLocation;
+
+    if (
+        !FACULTY_LIVE_TRIP_STATUSES.includes(trip.status) ||
+        !location ||
+        location.isLocationSharing !== true ||
+        !isValidCoordinate(location.latitude, 90) ||
+        !isValidCoordinate(location.longitude, 180)
+    ) {
+        return null;
+    }
+
+    return {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        status: location.status ?? null,
+        direction: location.direction ?? null,
+        updatedAt: location.updatedAt ?? null
+    };
+}
+
+async function getFacultyTodayTrips(req, res, next) {
+    try {
+        const travelDate = getBangladeshToday();
+        const travelDay = new Date(`${travelDate}T00:00:00.000Z`);
+
+        const trips = await Trip.find({
+            travelDate: travelDay,
+            status: { $in: FACULTY_TRIP_STATUSES }
+        })
+            .select("schedule route bus travelDate direction departureTime status startedAt completedAt")
+            .populate("schedule", "dayType isActive facultyEligible")
+            .populate("route", "routeNumber routeName routeDetails")
+            .populate({
+                path: "bus",
+                select: "busNumber busName totalSeats reservedSeats destination mapLocation isActive",
+                populate: {
+                    path: "destination",
+                    select: "name"
+                }
+            })
+            .sort({ departureTime: 1, _id: 1 })
+            .lean();
+
+        const visibleTrips = trips.filter(function (trip) {
+            return trip.schedule?._id &&
+                trip.schedule.isActive === true &&
+                trip.schedule.facultyEligible === true &&
+                trip.bus?._id &&
+                trip.bus.isActive === true;
+        });
+
+        const reservations = visibleTrips.length === 0
+            ? []
+            : await FacultyReservation.find({
+                faculty: req.user.id,
+                travelDate: travelDay,
+                status: "active",
+                $or: [
+                    {
+                        trip: {
+                            $in: visibleTrips.map(function (trip) {
+                                return trip._id;
+                            })
+                        }
+                    },
+                    {
+                        schedule: {
+                            $in: visibleTrips.map(function (trip) {
+                                return trip.schedule._id;
+                            })
+                        }
+                    }
+                ]
+            })
+                .select("schedule trip direction seatNumber status createdAt")
+                .lean();
+
+        const reservationsByTrip = new Map();
+        const reservationsBySchedule = new Map();
+
+        for (const reservation of reservations) {
+            if (reservation.trip) {
+                reservationsByTrip.set(String(reservation.trip), reservation);
+            } else {
+                reservationsBySchedule.set(
+                    `${reservation.schedule}|${reservation.direction}`,
+                    reservation
+                );
+            }
+        }
+
+        // Read after the queries so a position saved meanwhile is not "in the future".
+        const now = Date.now();
+
+        const facultyTrips = visibleTrips.map(function (trip) {
+            const bus = trip.bus;
+            const route = trip.route && trip.route._id ? trip.route : null;
+            const reservation =
+                reservationsByTrip.get(String(trip._id)) ||
+                reservationsBySchedule.get(`${trip.schedule._id}|${trip.direction}`) ||
+                null;
+            const reservedSeats = bus.reservedSeats ?? 6;
+            const { liveLocation, lastKnownLocation } = classifyLocation(
+                getFacultySharedPosition(trip, bus),
+                now
+            );
+
+            return {
+                id: trip._id,
+                travelDate,
+                status: trip.status,
+                direction: trip.direction,
+                departureTime: trip.departureTime,
+                startedAt: trip.startedAt || null,
+                completedAt: trip.completedAt || null,
+                schedule: {
+                    id: trip.schedule._id,
+                    dayType: trip.schedule.dayType || null
+                },
+                route: route
+                    ? {
+                        id: route._id,
+                        routeNumber: route.routeNumber,
+                        routeName: route.routeName,
+                        routeDetails: route.routeDetails || []
+                    }
+                    : null,
+                bus: {
+                    id: bus._id,
+                    busNumber: bus.busNumber,
+                    busName: bus.busName,
+                    totalSeats: bus.totalSeats,
+                    reservedSeats
+                },
+                destination: getFacultyTripDestination(trip, bus),
+                liveLocation,
+                lastKnownLocation,
+                myReservation: reservation
+                    ? {
+                        id: reservation._id,
+                        seatNumber: reservation.seatNumber,
+                        status: reservation.status,
+                        reservedAt: reservation.createdAt || null
+                    }
+                    : null
+            };
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Today's faculty trips retrieved successfully",
+            travelDate,
+            count: facultyTrips.length,
+            trips: facultyTrips
+        });
+    } catch (error) {
+        return next(error);
+    }
+}
+
 module.exports = {
     createReservation,
     getMyReservations,
     getAvailableSeats,
-    cancelReservation
+    cancelReservation,
+    getFacultyTodayTrips
 };

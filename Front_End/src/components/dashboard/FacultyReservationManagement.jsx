@@ -55,8 +55,11 @@ function FacultyReservationManagement({ schedules }) {
     const [availableSeats, setAvailableSeats] = useState([]);
     const [bookedSeats, setBookedSeats] = useState([]);
     const [selectedSeat, setSelectedSeat] = useState(null);
+    const [seatReload, setSeatReload] = useState(0);
+    const [checkedSeats, setCheckedSeats] = useState({ seatKey: "", seatReload: 0 });
 
     const [reservations, setReservations] = useState([]);
+    const [reservationsReload, setReservationsReload] = useState(0);
     const [loadingSeats, setLoadingSeats] = useState(false);
     const [loadingReservations, setLoadingReservations] = useState(true);
     const [booking, setBooking] = useState(false);
@@ -68,64 +71,90 @@ function FacultyReservationManagement({ schedules }) {
         return schedule._id === selectedScheduleId;
     });
 
-    async function loadMyReservations() {
-        try {
-            setLoadingReservations(true);
+    const seatKey = selectedScheduleId && travelDate
+        ? `${selectedScheduleId}/${travelDate}`
+        : "";
 
-            const result = await apiRequest(
-                "/faculty-reservations/my-reservations"
-            );
+    if (checkedSeats.seatKey !== seatKey || checkedSeats.seatReload !== seatReload) {
+        setCheckedSeats({ seatKey, seatReload });
+        setAvailableSeats([]);
+        setBookedSeats([]);
+        setSelectedSeat(null);
+        setLoadingSeats(Boolean(seatKey));
 
-            setReservations(result.reservations || []);
-        } catch (requestError) {
-            setError(
-                requestError.message ||
-                "Unable to load your reservations."
-            );
-        } finally {
-            setLoadingReservations(false);
+        if (seatKey) {
+            setError("");
+            setSuccess("");
         }
     }
 
-    async function loadAvailableSeats() {
-        if (!selectedScheduleId || !travelDate) {
-            setAvailableSeats([]);
-            setBookedSeats([]);
-            setSelectedSeat(null);
+    function loadMyReservations() {
+        setLoadingReservations(true);
+        setReservationsReload(function (count) {
+            return count + 1;
+        });
+    }
+
+    function loadAvailableSeats() {
+        setSeatReload(function (count) {
+            return count + 1;
+        });
+    }
+
+    useEffect(function () {
+        let isCurrent = true;
+
+        apiRequest("/faculty-reservations/my-reservations").then(function (result) {
+            if (isCurrent) {
+                setReservations(result.reservations || []);
+            }
+        }).catch(function (requestError) {
+            if (isCurrent) {
+                setError(
+                    requestError.message ||
+                    "Unable to load your reservations."
+                );
+            }
+        }).finally(function () {
+            if (isCurrent) {
+                setLoadingReservations(false);
+            }
+        });
+
+        return function () {
+            isCurrent = false;
+        };
+    }, [reservationsReload]);
+
+    useEffect(function () {
+        if (!seatKey) {
             return;
         }
 
-        try {
-            setLoadingSeats(true);
-            setError("");
-            setSuccess("");
-            setSelectedSeat(null);
+        let isCurrent = true;
 
-            const result = await apiRequest(
-                `/faculty-reservations/available-seats/${selectedScheduleId}/${travelDate}`
-            );
+        apiRequest(`/faculty-reservations/available-seats/${seatKey}`).then(function (result) {
+            if (isCurrent) {
+                setAvailableSeats(result.availableSeats || []);
+                setBookedSeats(result.bookedSeats || []);
+            }
+        }).catch(function (requestError) {
+            if (isCurrent) {
+                setError(
+                    requestError.message ||
+                    "Unable to check available seats."
+                );
+            }
+        }).finally(function () {
+            if (isCurrent) {
+                setLoadingSeats(false);
+            }
+        });
 
-            setAvailableSeats(result.availableSeats || []);
-            setBookedSeats(result.bookedSeats || []);
-        } catch (requestError) {
-            setAvailableSeats([]);
-            setBookedSeats([]);
-            setError(
-                requestError.message ||
-                "Unable to check available seats."
-            );
-        } finally {
-            setLoadingSeats(false);
-        }
-    }
-
-    useEffect(function () {
-        loadMyReservations();
-    }, []);
-
-    useEffect(function () {
-        loadAvailableSeats();
-    }, [selectedScheduleId, travelDate]);
+        return function () {
+            isCurrent = false;
+        };
+    }, [seatKey, seatReload]);
 
     async function handleReservation() {
         if (!selectedScheduleId || !travelDate || selectedSeat === null) {
@@ -156,15 +185,15 @@ function FacultyReservationManagement({ schedules }) {
 
             setSelectedSeat(null);
 
-            await loadAvailableSeats();
-            await loadMyReservations();
+            loadAvailableSeats();
+            loadMyReservations();
         } catch (requestError) {
             setError(
                 requestError.message ||
                 "Unable to reserve this seat."
             );
 
-            await loadAvailableSeats();
+            loadAvailableSeats();
         } finally {
             setBooking(false);
         }
@@ -194,8 +223,8 @@ function FacultyReservationManagement({ schedules }) {
                 result.message || "Reservation cancelled successfully."
             );
 
-            await loadMyReservations();
-            await loadAvailableSeats();
+            loadMyReservations();
+            loadAvailableSeats();
         } catch (requestError) {
             setError(
                 requestError.message ||

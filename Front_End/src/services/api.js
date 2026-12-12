@@ -13,12 +13,22 @@ async function apiRequest(endpoint, options = {}) {
         credentials: "include"
     });
 
-    const result = await response.json();
+    let result;
+
+    try {
+        result = await response.json();
+    } catch (error) {
+        error.status = response.status;
+        throw error;
+    }
 
     if (!response.ok) {
-        throw new Error(
+        const error = new Error(
             result.message || "Something went wrong with the request"
         );
+
+        error.status = response.status;
+        throw error;
     }
 
     return result;

@@ -1,10 +1,21 @@
 
-import { useEffect, useState } from "react";
-import { getStudentBusInformation } from "../../services/bussService.js";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../services/api.js";
+import { expireLiveLocations } from "../../utils/liveLocation.js";
 import GoogleParkingMap from "../../components/bus/GoogleParkingMap.jsx";
 import "../../styles/dashboard.css";
 import "../../styles/faculty.css";
+import DashboardLayout from "../../components/layout/DashboardLayout.jsx";
+import DashboardPhotoBanner from "../../components/layout/DashboardPhotoBanner.jsx";
+import { FACULTY_NAV, PORTAL_LABELS, prefersReducedMotion } from "../../components/layout/dashboardNav.js";
+import Button from "../../components/common/Button.jsx";
+import { useConfirm } from "../../components/common/useConfirm.js";
+import DashboardPageHeader from "../../components/layout/DashboardPageHeader.jsx";
+import DashboardState from "../../components/common/DashboardState.jsx";
+import DashboardFeedback from "../../components/common/DashboardFeedback.jsx";
+import StatusBadge from "../../components/common/StatusBadge.jsx";
+import Icon from "../../components/common/Icon.jsx";
+import "../../styles/faculty-dashboard.css";
 
 function getLocalDateString() {
     const parts = new Intl.DateTimeFormat("en-CA", {
@@ -17,25 +28,72 @@ function getLocalDateString() {
     return `${parts.find(p => p.type === "year").value}-${parts.find(p => p.type === "month").value}-${parts.find(p => p.type === "day").value}`;
 }
 
+const TRIP_STATUS_ORDER = ["in_progress", "boarding", "scheduled", "completed"];
+const TRIP_STATUS_LABELS = {
+    scheduled: "Scheduled",
+    boarding: "Boarding",
+    in_progress: "In progress",
+    completed: "Completed"
+};
+const TRIP_STATUS_TONES = {
+    scheduled: "info",
+    boarding: "warning",
+    in_progress: "success",
+    completed: "neutral"
+};
+const NO_LIVE_LOCATION = {
+    isLocationSharing: false,
+    status: null,
+    direction: null,
+    latitude: null,
+    longitude: null,
+    updatedAt: null
+};
+
+function getTripLiveNote(trip) {
+    if (!trip) {
+        return "This departure has no trip today, so there is no live location to show.";
+    }
+
+    if (trip.status === "completed") {
+        return "Today's trip has been completed. The bus is no longer shown as live.";
+    }
+
+    if (trip.status === "scheduled") {
+        return "Today's trip has not started yet. The live location appears once boarding begins.";
+    }
+
+    if (trip.lastKnownLocation) {
+        return `The last GPS update (${new Date(trip.lastKnownLocation.updatedAt).toLocaleString()}) is more than 5 minutes old, so the bus is not shown as live.`;
+    }
+
+    return "The trip is active, but the bus is not sharing a valid GPS location right now.";
+}
+
 function FacultyDashboard({ user, onLogout }) {
+    const confirm = useConfirm();
     const [activeSection, setActiveSection] = useState("home");
-    const [sidebarOpen, setSidebarOpen] = useState(false);
 
-    const [buses, setBuses] = useState([]);
-    const [busLoading, setBusLoading] = useState(true);
-    const [busError, setBusError] = useState("");
+    const [tripData, setTripData] = useState({ trips: [], requestedAt: 0 });
+    const [locationClock, setLocationClock] = useState(0);
+    const todayTrips = expireLiveLocations(
+        tripData.trips,
+        locationClock - tripData.requestedAt
+    );
+    const [tripsTravelDate, setTripsTravelDate] = useState("");
+    const [tripsLoading, setTripsLoading] = useState(true);
+    const [tripsError, setTripsError] = useState("");
+    const tripsRequestRef = useRef({ id: 0, inFlight: false, mounted: false });
 
-    const [schedules, setSchedules] = useState([]);
-    const [scheduleLoading, setScheduleLoading] = useState(true);
-    const [scheduleError, setScheduleError] = useState("");
     const [scheduleDirectionFilter, setScheduleDirectionFilter] = useState("all");
-    const [scheduleDayFilter, setScheduleDayFilter] = useState("all");
 
-    const [selectedScheduleId, setSelectedScheduleId] = useState("");
+    const [chosenScheduleId, setSelectedScheduleId] = useState("");
     const [selectedTravelDate, setSelectedTravelDate] = useState(getLocalDateString());
 
     const [availableSeats, setAvailableSeats] = useState([]);
     const [bookedSeats, setBookedSeats] = useState([]);
+    const [seatReload, setSeatReload] = useState(0);
+    const [checkedSeats, setCheckedSeats] = useState({ seatKey: "", seatReload: 0 });
     const [seatLoading, setSeatLoading] = useState(false);
     const [seatError, setSeatError] = useState("");
     const [selectedSeatNumber, setSelectedSeatNumber] = useState("");
@@ -43,98 +101,100 @@ function FacultyDashboard({ user, onLogout }) {
     const [reservations, setReservations] = useState([]);
     const [reservationLoading, setReservationLoading] = useState(true);
     const [reservationError, setReservationError] = useState("");
+    const [reservationsReload, setReservationsReload] = useState(0);
     const [reservationActionLoading, setReservationActionLoading] = useState(false);
     const [reservationMessage, setReservationMessage] = useState("");
     const [reservationActionError, setReservationActionError] = useState("");
 
-    const selectedSchedule = schedules.find(function (schedule) {
-        return schedule._id === selectedScheduleId;
-    });
+    const selectedTrip = todayTrips.find(function (trip) {
+        return chosenScheduleId && String(trip.schedule?.id) === chosenScheduleId;
+    }) || null;
+    const selectedScheduleId = selectedTrip ? chosenScheduleId : "";
+    const seatKey = selectedScheduleId && selectedTravelDate
+        ? `${selectedScheduleId}/${selectedTravelDate}`
+        : "";
 
-    const assignedBusId = selectedSchedule?.bus?._id || selectedSchedule?.bus;
-
-    const assignedBus = buses.find(function (bus) {
-        return String(bus._id) === String(assignedBusId);
-    }) || (
-        selectedSchedule?.bus &&
-        typeof selectedSchedule.bus === "object" &&
-        selectedSchedule.bus._id
-            ? selectedSchedule.bus
-            : null
-    );
-
-    async function loadBuses(showLoading) {
-        try {
-            if (showLoading) setBusLoading(true);
-            setBusError("");
-
-            const result = await getStudentBusInformation();
-            setBuses(result);
-        } catch (error) {
-            setBusError(error.message || "Unable to load assigned bus information.");
-        } finally {
-            if (showLoading) setBusLoading(false);
-        }
+    if (checkedSeats.seatKey !== seatKey || checkedSeats.seatReload !== seatReload) {
+        setCheckedSeats({ seatKey, seatReload });
+        setAvailableSeats([]);
+        setBookedSeats([]);
+        setSelectedSeatNumber("");
+        setSeatError("");
+        setSeatLoading(Boolean(seatKey));
     }
 
-    async function loadSchedules() {
-        try {
-            setScheduleLoading(true);
-            setScheduleError("");
-
-            const result = await apiRequest("/schedules");
-
-            setSchedules((result.schedules || []).filter(function (schedule) {
-                return schedule.facultyEligible === true;
-            }));
-        } catch (error) {
-            setScheduleError(error.message || "Unable to load faculty schedules.");
-        } finally {
-            setScheduleLoading(false);
+    const assignedBus = selectedTrip?.bus
+        ? {
+            _id: selectedTrip.bus.id,
+            busNumber: selectedTrip.bus.busNumber,
+            busName: selectedTrip.bus.busName,
+            reservedSeats: selectedTrip.bus.reservedSeats
         }
+        : null;
+
+    const assignedMapBus = assignedBus
+        ? {
+            _id: assignedBus._id,
+            busNumber: assignedBus.busNumber,
+            busName: assignedBus.busName,
+            mapLocation: selectedTrip?.liveLocation
+                ? { ...selectedTrip.liveLocation, isLocationSharing: true }
+                : NO_LIVE_LOCATION,
+            lastKnownLocation: selectedTrip?.lastKnownLocation || null
+        }
+        : null;
+
+    function loadTodayTrips() {
+        const tracker = tripsRequestRef.current;
+
+        if (tracker.inFlight) return Promise.resolve();
+
+        tracker.inFlight = true;
+        tracker.id += 1;
+        const requestId = tracker.id;
+        const requestedAt = Date.now();
+
+        return apiRequest("/faculty-reservations/trips/today").then(function (result) {
+            if (tracker.mounted && requestId === tracker.id) {
+                setTripData({
+                    trips: Array.isArray(result.trips) ? result.trips : [],
+                    requestedAt
+                });
+                setLocationClock(Date.now());
+                setTripsTravelDate(result.travelDate || "");
+                setTripsError("");
+            }
+        }).catch(function (error) {
+            if (tracker.mounted && requestId === tracker.id) {
+                setTripsError(error.message || "Unable to load today's trips.");
+            }
+        }).finally(function () {
+            tracker.inFlight = false;
+
+            if (tracker.mounted && requestId === tracker.id) {
+                setTripsLoading(false);
+            }
+        });
     }
 
-    async function loadMyReservations() {
-        try {
-            setReservationLoading(true);
-            setReservationError("");
-
-            const result = await apiRequest("/faculty-reservations/my-reservations");
-            setReservations(result.reservations || []);
-        } catch (error) {
-            setReservationError(error.message || "Unable to load reservations.");
-        } finally {
-            setReservationLoading(false);
-        }
+    function retryTodayTrips() {
+        setTripsLoading(true);
+        setTripsError("");
+        loadTodayTrips();
     }
 
-    async function loadAvailableSeats() {
-        if (!selectedScheduleId || !selectedTravelDate) {
-            setAvailableSeats([]);
-            setBookedSeats([]);
-            setSelectedSeatNumber("");
-            setSeatError("");
-            return;
-        }
+    function loadMyReservations() {
+        setReservationLoading(true);
+        setReservationError("");
+        setReservationsReload(function (count) {
+            return count + 1;
+        });
+    }
 
-        try {
-            setSeatLoading(true);
-            setSeatError("");
-            setSelectedSeatNumber("");
-
-            const result = await apiRequest(
-                `/faculty-reservations/available-seats/${selectedScheduleId}/${selectedTravelDate}`
-            );
-
-            setAvailableSeats(result.availableSeats || []);
-            setBookedSeats(result.bookedSeats || []);
-        } catch (error) {
-            setAvailableSeats([]);
-            setBookedSeats([]);
-            setSeatError(error.message || "Unable to load available seats.");
-        } finally {
-            setSeatLoading(false);
-        }
+    function loadAvailableSeats() {
+        setSeatReload(function (count) {
+            return count + 1;
+        });
     }
 
     async function handleReserveSeat() {
@@ -160,17 +220,26 @@ function FacultyDashboard({ user, onLogout }) {
             setReservationMessage(result.message || "Your seat has been reserved.");
             setSelectedSeatNumber("");
 
-            await Promise.all([loadAvailableSeats(), loadMyReservations()]);
+            loadAvailableSeats();
+            loadMyReservations();
         } catch (error) {
             setReservationActionError(error.message || "Unable to reserve this seat.");
-            await loadAvailableSeats();
+            loadAvailableSeats();
         } finally {
             setReservationActionLoading(false);
         }
     }
 
     async function handleCancelReservation(reservationId) {
-        if (!window.confirm("Are you sure you want to cancel this reservation?")) {
+        const confirmed = await confirm({
+            title: "Cancel reservation",
+            message: "Are you sure you want to cancel this reservation?",
+            confirmLabel: "Cancel reservation",
+            cancelLabel: "Keep reservation",
+            tone: "danger"
+        });
+
+        if (!confirmed) {
             return;
         }
 
@@ -186,7 +255,8 @@ function FacultyDashboard({ user, onLogout }) {
 
             setReservationMessage(result.message || "Reservation cancelled successfully.");
 
-            await Promise.all([loadMyReservations(), loadAvailableSeats()]);
+            loadMyReservations();
+            loadAvailableSeats();
         } catch (error) {
             setReservationActionError(error.message || "Unable to cancel reservation.");
         } finally {
@@ -195,44 +265,76 @@ function FacultyDashboard({ user, onLogout }) {
     }
 
     useEffect(function () {
-        loadBuses(true);
+        const tracker = tripsRequestRef.current;
+        tracker.mounted = true;
+
+        loadTodayTrips();
 
         const interval = setInterval(function () {
-            loadBuses(false);
+            setLocationClock(Date.now());
+            loadTodayTrips();
         }, 10000);
 
         return function () {
+            tracker.mounted = false;
             clearInterval(interval);
         };
     }, []);
 
     useEffect(function () {
-        loadSchedules();
-        loadMyReservations();
-    }, []);
+        let isCurrent = true;
 
-    useEffect(function () {
-        loadAvailableSeats();
-    }, [selectedScheduleId, selectedTravelDate]);
-
-    useEffect(function () {
-        function handleEscape(event) {
-            if (event.key === "Escape") setSidebarOpen(false);
-        }
-
-        window.addEventListener("keydown", handleEscape);
+        apiRequest("/faculty-reservations/my-reservations").then(function (result) {
+            if (isCurrent) {
+                setReservations(result.reservations || []);
+            }
+        }).catch(function (error) {
+            if (isCurrent) {
+                setReservationError(error.message || "Unable to load reservations.");
+            }
+        }).finally(function () {
+            if (isCurrent) {
+                setReservationLoading(false);
+            }
+        });
 
         return function () {
-            window.removeEventListener("keydown", handleEscape);
+            isCurrent = false;
         };
-    }, []);
+    }, [reservationsReload]);
+
+    useEffect(function () {
+        if (!seatKey) {
+            return;
+        }
+
+        let isCurrent = true;
+
+        apiRequest(`/faculty-reservations/available-seats/${seatKey}`).then(function (result) {
+            if (isCurrent) {
+                setAvailableSeats(result.availableSeats || []);
+                setBookedSeats(result.bookedSeats || []);
+            }
+        }).catch(function (error) {
+            if (isCurrent) {
+                setSeatError(error.message || "Unable to load available seats.");
+            }
+        }).finally(function () {
+            if (isCurrent) {
+                setSeatLoading(false);
+            }
+        });
+
+        return function () {
+            isCurrent = false;
+        };
+    }, [seatKey, seatReload]);
 
     function navigateTo(section) {
         setActiveSection(section);
-        setSidebarOpen(false);
         setReservationMessage("");
         setReservationActionError("");
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
     }
 
     function formatScheduleTime(time) {
@@ -262,6 +364,7 @@ function FacultyDashboard({ user, onLogout }) {
     function getGpsStatus(bus) {
         const location = bus?.mapLocation;
 
+        if (bus?.lastKnownLocation) return "Not live (last update over 5 minutes ago)";
         if (!location || location.isLocationSharing !== true) return "Not sharing location";
         if (location.status === "offline") return "Offline";
         if (location.status === "parked") return "Parked";
@@ -280,7 +383,7 @@ function FacultyDashboard({ user, onLogout }) {
     }
 
     function getGpsCoordinates(bus) {
-        const location = bus?.mapLocation;
+        const location = bus?.lastKnownLocation || bus?.mapLocation;
 
         if (
             !location ||
@@ -292,11 +395,11 @@ function FacultyDashboard({ user, onLogout }) {
             return "Not available";
         }
 
-        return `${location.latitude}, ${location.longitude}`;
+        return `${location.latitude}, ${location.longitude}${bus.lastKnownLocation ? " (last known, not live)" : ""}`;
     }
 
     function getLastGpsUpdate(bus) {
-        const updatedAt = bus?.mapLocation?.updatedAt;
+        const updatedAt = (bus?.lastKnownLocation || bus?.mapLocation)?.updatedAt;
         return updatedAt ? new Date(updatedAt).toLocaleString() : "Not available";
     }
 
@@ -319,110 +422,132 @@ function FacultyDashboard({ user, onLogout }) {
     }
 
     function getSeatClass(seatNumber) {
-        if (bookedSeats.includes(seatNumber)) return "faculty-seat booked";
-        if (Number(selectedSeatNumber) === seatNumber) return "faculty-seat selected";
-
-        return "faculty-seat available";
+        if (bookedSeats.includes(seatNumber)) return "fac-seat is-booked";
+        if (Number(selectedSeatNumber) === seatNumber) return "fac-seat is-selected";
+        if (!availableSeats.includes(seatNumber)) return "fac-seat is-unavailable";
+        return "fac-seat is-available";
     }
 
-    const filteredSchedules = schedules.filter(function (schedule) {
-        return (
-            schedule.isActive !== false &&
-            schedule.facultyEligible === true &&
-            (scheduleDirectionFilter === "all" || schedule.direction === scheduleDirectionFilter) &&
-            (scheduleDayFilter === "all" || schedule.dayType === scheduleDayFilter)
-        );
+    const filteredTrips = todayTrips.filter(function (trip) {
+        return scheduleDirectionFilter === "all" || trip.direction === scheduleDirectionFilter;
     });
 
-    const navigationItems = [
-        { id: "home", icon: "⌂", label: "Home" },
-        { id: "schedules", icon: "▤", label: "Transport Schedules" },
-        { id: "bus", icon: "🚌", label: "Assigned Bus & Live Map" },
-        { id: "reservation", icon: "▦", label: "Seat Reservation" },
-        { id: "my-reservations", icon: "▣", label: "My Reservations" }
-    ];
+    function renderHeading(eyebrow, title, description, actions) {
+        return (
+            <DashboardPageHeader
+                eyebrow={eyebrow}
+                title={title}
+                description={description}
+                actions={actions}
+            />
+        );
+    }
+
+    function renderScheduleOptions() {
+        return todayTrips.map(function (trip) {
+            return (
+                <option key={trip.id} value={trip.schedule.id}>
+                    {trip.route?.routeNumber || "Route"} - {trip.route?.routeName || "Unnamed"} | {getScheduleDirection(trip.direction)} | {formatScheduleTime(trip.departureTime)}
+                </option>
+            );
+        });
+    }
+
+    function renderActionFeedback() {
+        if (!reservationMessage && !reservationActionError) return null;
+        return (
+            <div className="fac-feedback">
+                {reservationMessage && <DashboardFeedback tone="success">{reservationMessage}</DashboardFeedback>}
+                {reservationActionError && <DashboardFeedback tone="error">{reservationActionError}</DashboardFeedback>}
+            </div>
+        );
+    }
 
     function renderSchedules() {
         return (
             <>
-                <div className="faculty-view-heading">
-                    <span>TRANSPORT INFORMATION</span>
-                    <h1>Available Faculty Schedules</h1>
-                    <p>Explore departure times and buses assigned by the Transport Admin.</p>
-                </div>
+                {renderHeading(
+                    "Transport information",
+                    "Today's Faculty Departures",
+                    "Today's faculty-eligible departures and the buses assigned to them."
+                )}
 
-                <div className="dashboard-route-filters">
-                    <label>
-                        Direction
-                        <select value={scheduleDirectionFilter} onChange={e => setScheduleDirectionFilter(e.target.value)}>
+                <div className="fac-toolbar">
+                    <div className="txd-field">
+                        <label className="txd-field-label" htmlFor="fac-direction-filter">Direction</label>
+                        <select id="fac-direction-filter" value={scheduleDirectionFilter} onChange={e => setScheduleDirectionFilter(e.target.value)}>
                             <option value="all">All directions</option>
                             <option value="to_diu">Home to DIU</option>
                             <option value="from_diu">DIU to Home</option>
                         </select>
-                    </label>
-
-                    <label>
-                        Day
-                        <select value={scheduleDayFilter} onChange={e => setScheduleDayFilter(e.target.value)}>
-                            <option value="all">All days</option>
-                            <option value="regular">Regular days</option>
-                            <option value="friday">Friday</option>
-                        </select>
-                    </label>
-
-                    <button type="button" onClick={loadSchedules} disabled={scheduleLoading}>
-                        {scheduleLoading ? "Loading..." : "Refresh schedules"}
-                    </button>
+                    </div>
+                    <Button variant="secondary" icon="refresh" onClick={retryTodayTrips} disabled={tripsLoading}>
+                        {tripsLoading ? "Loading..." : "Refresh departures"}
+                    </Button>
                 </div>
 
-                {scheduleLoading && <p className="dashboard-message">Loading schedules...</p>}
-                {scheduleError && <div className="dashboard-error" role="alert">{scheduleError}</div>}
-
-                {!scheduleLoading && !scheduleError && filteredSchedules.length === 0 && (
-                    <p className="dashboard-message">No faculty-eligible schedules are available for these filters.</p>
+                {tripsLoading && todayTrips.length === 0 && <DashboardState variant="loading" compact title="Loading today's departures..." />}
+                {tripsError && (
+                    <DashboardState
+                        variant="error"
+                        compact
+                        title="Today's departures unavailable"
+                        message={todayTrips.length > 0 ? `${tripsError} Showing the last update.` : tripsError}
+                    />
+                )}
+                {!tripsLoading && !tripsError && filteredTrips.length === 0 && (
+                    <DashboardState
+                        variant="empty"
+                        compact
+                        message={todayTrips.length === 0
+                            ? "No faculty departures are available today."
+                            : "No departures today match the selected direction."}
+                    />
                 )}
 
-                <div className="dashboard-bus-grid">
-                    {filteredSchedules.map(function (schedule) {
-                        const route = schedule.route || {};
-                        const bus = schedule.bus || {};
+                <div className="fac-card-grid">
+                    {filteredTrips.map(function (trip) {
+                        const route = trip.route || {};
+                        const bus = trip.bus || {};
                         const details = Array.isArray(route.routeDetails) ? route.routeDetails : [];
-
                         return (
-                            <article className="dashboard-bus-card" key={schedule._id}>
-                                <div className="dashboard-bus-card-top">
+                            <article className="fac-card" key={trip.id}>
+                                <div className="fac-card-head">
                                     <div>
-                                        <span className="dashboard-bus-label">{route.routeNumber || "ROUTE"}</span>
-                                        <h3>{route.routeName || "Unnamed route"}</h3>
+                                        <span className="fac-card-kicker">{route.routeNumber || "ROUTE"}</span>
+                                        <h2 className="fac-card-title">{route.routeName || "Unnamed route"}</h2>
                                     </div>
-                                    <span className="dashboard-status available">Faculty eligible</span>
+                                    <StatusBadge tone={TRIP_STATUS_TONES[trip.status] || "neutral"}>{TRIP_STATUS_LABELS[trip.status] || trip.status}</StatusBadge>
                                 </div>
-
-                                <div className="dashboard-bus-details">
-                                    <p><strong>Direction</strong><span>{getScheduleDirection(schedule.direction)}</span></p>
-                                    <p><strong>Departure</strong><span>{formatScheduleTime(schedule.departureTime)}</span></p>
-                                    <p><strong>Day</strong><span>{schedule.dayType === "friday" ? "Friday" : "Regular days"}</span></p>
-                                    <p><strong>Assigned bus</strong><span>{bus.busNumber ? `Bus ${bus.busNumber}` : "Not specified"}</span></p>
-                                </div>
-
-                                <div className="dashboard-bus-extra">
-                                    <strong>Route details</strong>
+                                <p className="fac-time">
+                                    <Icon name="calendar" size={18} />
+                                    <strong>{formatScheduleTime(trip.departureTime)}</strong>
+                                    <span>{getScheduleDirection(trip.direction)}</span>
+                                </p>
+                                <dl className="fac-details">
+                                    <div><dt>Direction</dt><dd>{getScheduleDirection(trip.direction)}</dd></div>
+                                    <div><dt>Departure</dt><dd>{formatScheduleTime(trip.departureTime)}</dd></div>
+                                    <div><dt>Assigned bus</dt><dd>{bus.busNumber ? `Bus ${bus.busNumber}` : "Not specified"}</dd></div>
+                                    <div><dt>Your seat today</dt><dd>{trip.myReservation ? `Seat ${trip.myReservation.seatNumber}` : "None"}</dd></div>
+                                </dl>
+                                <div className="fac-route">
+                                    <h3 className="fac-route-title">Route details</h3>
                                     {details.length ? (
-                                        <ol>{details.map((point, index) => <li key={`${schedule._id}-${index}`}>{point}</li>)}</ol>
-                                    ) : <p>Route details not available.</p>}
+                                        <ol className="fac-stops">{details.map((point, index) => <li key={`${trip.id}-${index}`}>{point}</li>)}</ol>
+                                    ) : <p className="fac-muted">Route details not available.</p>}
                                 </div>
-
-                                <button
-                                    type="button"
-                                    className="dashboard-view-button"
-                                    onClick={function () {
-                                        setSelectedScheduleId(schedule._id);
-                                        setSelectedSeatNumber("");
-                                        navigateTo("bus");
-                                    }}
-                                >
-                                    View assigned bus
-                                </button>
+                                <div className="fac-card-actions">
+                                    <Button
+                                        variant="secondary"
+                                        icon="arrowRight"
+                                        iconPosition="end"
+                                        onClick={function () {
+                                            trackTrip(trip);
+                                        }}
+                                    >
+                                        View assigned bus
+                                    </Button>
+                                </div>
                             </article>
                         );
                     })}
@@ -434,65 +559,77 @@ function FacultyDashboard({ user, onLogout }) {
     function renderAssignedBus() {
         return (
             <>
-                <div className="faculty-view-heading">
-                    <span>LIVE TRANSPORT TRACKING</span>
-                    <h1>Assigned Bus & Live Map</h1>
-                    <p>View the physical bus assigned to your selected departure and monitor its GPS location.</p>
-                </div>
+                {renderHeading(
+                    "Live transport tracking",
+                    "Assigned Bus & Live Map",
+                    "View the physical bus assigned to your selected departure and monitor its GPS location."
+                )}
 
-                <div className="dashboard-route-filters">
-                    <label>
-                        Select schedule
-                        <select value={selectedScheduleId} onChange={e => setSelectedScheduleId(e.target.value)}>
-                            <option value="">Choose a schedule</option>
-                            {schedules.filter(s => s.isActive !== false && s.facultyEligible === true).map(function (schedule) {
-                                return (
-                                    <option key={schedule._id} value={schedule._id}>
-                                        {schedule.route?.routeNumber || "Route"} - {schedule.route?.routeName || "Unnamed"} | {getScheduleDirection(schedule.direction)} | {formatScheduleTime(schedule.departureTime)}
-                                    </option>
-                                );
-                            })}
+                <div className="fac-toolbar">
+                    <div className="txd-field fac-toolbar-grow">
+                        <label className="txd-field-label" htmlFor="fac-bus-schedule">Select today's departure</label>
+                        <select id="fac-bus-schedule" value={selectedScheduleId} onChange={e => setSelectedScheduleId(e.target.value)}>
+                            <option value="">Choose a departure</option>
+                            {renderScheduleOptions()}
                         </select>
-                    </label>
-
-                    <button type="button" onClick={() => loadBuses(true)} disabled={busLoading}>
-                        {busLoading ? "Refreshing..." : "Refresh bus location"}
-                    </button>
+                    </div>
+                    <Button variant="secondary" icon="refresh" onClick={retryTodayTrips} disabled={tripsLoading}>
+                        {tripsLoading ? "Refreshing..." : "Refresh bus location"}
+                    </Button>
                 </div>
 
-                {!selectedScheduleId && <p className="dashboard-message">Choose a schedule to view its assigned bus.</p>}
-                {selectedScheduleId && busLoading && !assignedBus && <p className="dashboard-message">Loading assigned bus...</p>}
-                {selectedScheduleId && busError && !assignedBus && <div className="dashboard-error">{busError}</div>}
-
-                {selectedScheduleId && assignedBus && (
-                    <>
-                        <article className="dashboard-bus-card faculty-assigned-bus-card">
-                            <div className="dashboard-bus-card-top">
+                {!selectedScheduleId && <DashboardState variant="empty" compact message={tripsLoading || tripsError || todayTrips.length > 0 ? "Choose a departure to view its assigned bus." : "No faculty departures are available today."} />}
+                {tripsError && (
+                    <DashboardState
+                        variant="error"
+                        compact
+                        title="Today's trip status unavailable"
+                        message={todayTrips.length > 0 ? `${tripsError} Showing the last update.` : tripsError}
+                        action={<Button variant="secondary" icon="refresh" onClick={retryTodayTrips}>Try again</Button>}
+                    />
+                )}
+                {assignedBus && (
+                    <div className="fac-bus-layout">
+                        <article className="fac-card">
+                            <div className="fac-card-head">
                                 <div>
-                                    <span className="dashboard-bus-label">ASSIGNED BUS</span>
-                                    <h3>{assignedBus.busNumber ? `Bus ${assignedBus.busNumber}` : "DIU Transport Bus"}</h3>
-                                    <p>{assignedBus.busName || "Bus name not specified"}</p>
+                                    <span className="fac-card-kicker">Assigned bus</span>
+                                    <h2 className="fac-card-title">{assignedBus.busNumber ? `Bus ${assignedBus.busNumber}` : "DIU Transport Bus"}</h2>
+                                    <p className="fac-muted">{assignedBus.busName || "Bus name not specified"}</p>
                                 </div>
-                                <span className="dashboard-status available">{getGpsStatus(assignedBus)}</span>
+                                <StatusBadge tone={TRIP_STATUS_TONES[selectedTrip.status] || "neutral"}>
+                                    {TRIP_STATUS_LABELS[selectedTrip.status] || selectedTrip.status}
+                                </StatusBadge>
                             </div>
-
-                            <div className="dashboard-bus-details">
-                                <p><strong>Selected route</strong><span>{selectedSchedule?.route?.routeName || "Not specified"}</span></p>
-                                <p><strong>Direction</strong><span>{getScheduleDirection(selectedSchedule?.direction)}</span></p>
-                                <p><strong>Departure</strong><span>{formatScheduleTime(selectedSchedule?.departureTime)}</span></p>
-                                <p><strong>GPS status</strong><span>{getGpsStatus(assignedBus)}</span></p>
-                                <p><strong>GPS direction</strong><span>{getGpsDirection(assignedBus)}</span></p>
-                                <p><strong>GPS coordinates</strong><span>{getGpsCoordinates(assignedBus)}</span></p>
-                                <p><strong>Last GPS update</strong><span>{getLastGpsUpdate(assignedBus)}</span></p>
-                                <p><strong>Reserved faculty/admin seats</strong><span>{assignedBus.reservedSeats ?? 6}</span></p>
-                            </div>
+                            <dl className="fac-details">
+                                <div className="fac-details-wide"><dt>Selected route</dt><dd>{selectedTrip.route?.routeName || "Not specified"}</dd></div>
+                                <div><dt>Direction</dt><dd>{getScheduleDirection(selectedTrip.direction)}</dd></div>
+                                <div><dt>Departure</dt><dd>{formatScheduleTime(selectedTrip.departureTime)}</dd></div>
+                                <div><dt>Today's trip</dt><dd>{TRIP_STATUS_LABELS[selectedTrip.status] || selectedTrip.status}</dd></div>
+                                <div><dt>Destination</dt><dd>{selectedTrip?.destination?.name || "Not available"}</dd></div>
+                                {selectedTrip?.startedAt && (
+                                    <div><dt>Started</dt><dd>{new Date(selectedTrip.startedAt).toLocaleTimeString()}</dd></div>
+                                )}
+                                {selectedTrip?.completedAt && (
+                                    <div><dt>Completed</dt><dd>{new Date(selectedTrip.completedAt).toLocaleTimeString()}</dd></div>
+                                )}
+                                <div><dt>GPS status</dt><dd>{getGpsStatus(assignedMapBus)}</dd></div>
+                                <div><dt>GPS direction</dt><dd>{getGpsDirection(assignedMapBus)}</dd></div>
+                                <div className="fac-details-wide"><dt>GPS coordinates</dt><dd>{getGpsCoordinates(assignedMapBus)}</dd></div>
+                                <div className="fac-details-wide"><dt>Last GPS update</dt><dd>{getLastGpsUpdate(assignedMapBus)}</dd></div>
+                                <div className="fac-details-wide"><dt>Your reservation</dt><dd>{selectedTrip?.myReservation ? `Seat ${selectedTrip.myReservation.seatNumber}` : "No reservation on today's trip"}</dd></div>
+                                <div className="fac-details-wide"><dt>Reserved faculty/admin seats</dt><dd>{assignedBus.reservedSeats ?? 6}</dd></div>
+                            </dl>
                         </article>
-
-                        <div className="dashboard-map-section">
-                            <h2>Live Bus Location</h2>
-                            <GoogleParkingMap buses={[assignedBus]} onSelectBus={function () {}} selectedBusId={assignedBus._id} />
-                        </div>
-                    </>
+                        <section className="fac-card fac-map" aria-labelledby="fac-map-title">
+                            <h2 id="fac-map-title" className="fac-card-title">Live Bus Location</h2>
+                            {selectedTrip?.liveLocation ? (
+                                <GoogleParkingMap buses={[assignedMapBus]} onSelectBus={function () {}} selectedBusId={assignedMapBus._id} />
+                            ) : (
+                                <DashboardState variant="empty" compact title="Live location unavailable" message={getTripLiveNote(selectedTrip)} />
+                            )}
+                        </section>
+                    </div>
                 )}
             </>
         );
@@ -501,107 +638,123 @@ function FacultyDashboard({ user, onLogout }) {
     function renderReservation() {
         return (
             <>
-                <div className="faculty-view-heading">
-                    <span>FACULTY SEAT BOOKING</span>
-                    <h1>Reserve Your Seat</h1>
-                    <p>Choose a faculty-eligible schedule, travel date and one of the six reserved seats.</p>
-                </div>
-
-                <div className="dashboard-route-filters">
-                    <label>
-                        Selected schedule
-                        <select value={selectedScheduleId} onChange={e => {
-                            setSelectedScheduleId(e.target.value);
-                            setSelectedSeatNumber("");
-                            setReservationMessage("");
-                            setReservationActionError("");
-                        }}>
-                            <option value="">Choose a schedule</option>
-                            {schedules.filter(s => s.isActive !== false && s.facultyEligible === true).map(function (schedule) {
-                                return (
-                                    <option key={schedule._id} value={schedule._id}>
-                                        {schedule.route?.routeNumber || "Route"} - {schedule.route?.routeName || "Unnamed"} | {getScheduleDirection(schedule.direction)} | {formatScheduleTime(schedule.departureTime)}
-                                    </option>
-                                );
-                            })}
-                        </select>
-                    </label>
-
-                    <label>
-                        Travel date
-                        <input type="date" min={getLocalDateString()} value={selectedTravelDate} onChange={e => {
-                            setSelectedTravelDate(e.target.value);
-                            setReservationMessage("");
-                            setReservationActionError("");
-                        }} />
-                    </label>
-                </div>
-
-                {!selectedScheduleId && <p className="dashboard-message">Select a schedule to check seat availability.</p>}
-                {seatLoading && <p className="dashboard-message">Checking seat availability...</p>}
-                {seatError && <div className="dashboard-error" role="alert">{seatError}<button type="button" onClick={loadAvailableSeats}>Try again</button></div>}
-
-                {selectedScheduleId && !seatLoading && !seatError && (
-                    <>
-                        <div className="dashboard-bus-extra">
-                            <p><strong>Travel date:</strong> {formatTravelDate(selectedTravelDate)}</p>
-                            <p><strong>Available faculty seats:</strong> {availableSeats.length} of 6</p>
-                            <p><strong>Booked faculty seats:</strong> {bookedSeats.length} of 6</p>
-                        </div>
-
-                        <div className="faculty-seat-layout">
-                            <div className="faculty-seat-front">
-                                <span>FRONT OF BUS</span>
-                                <span className="faculty-driver-area"><span className="faculty-steering-icon">◉</span> DRIVER</span>
-                            </div>
-
-                            <div className="faculty-seat-grid">
-                                {[1, 2, 3, 4, 5, 6].map(function (seatNumber) {
-                                    const available = availableSeats.includes(seatNumber);
-                                    const booked = bookedSeats.includes(seatNumber);
-                                    const selected = Number(selectedSeatNumber) === seatNumber;
-
-                                    return (
-                                        <button
-                                            key={seatNumber}
-                                            type="button"
-                                            disabled={!available || reservationActionLoading}
-                                            onClick={() => {
-                                                setSelectedSeatNumber(selected ? "" : String(seatNumber));
-                                                setReservationActionError("");
-                                                setReservationMessage("");
-                                            }}
-                                            className={getSeatClass(seatNumber)}
-                                            aria-pressed={selected}
-                                            aria-label={`Seat ${seatNumber}, ${booked ? "booked" : selected ? "selected" : "available"}`}
-                                        >
-                                            <span className="faculty-seat-back"><span className="faculty-seat-number">{seatNumber}</span></span>
-                                            <span className="faculty-seat-cushion" />
-                                            <span className="faculty-seat-status">{booked ? "Booked" : selected ? "Selected" : "Available"}</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            <div className="faculty-seat-legend">
-                                <span><i className="faculty-legend-dot available-dot" />Available</span>
-                                <span><i className="faculty-legend-dot booked-dot" />Booked</span>
-                                <span><i className="faculty-legend-dot selected-dot" />Selected</span>
-                            </div>
-                        </div>
-
-                        <p className="dashboard-message">
-                            {selectedSeatNumber ? `You selected seat ${selectedSeatNumber}.` : "Click an available seat to select it."}
-                        </p>
-
-                        <button type="button" onClick={handleReserveSeat} disabled={!selectedSeatNumber || reservationActionLoading}>
-                            {reservationActionLoading ? "Processing..." : "Reserve Seat"}
-                        </button>
-                    </>
+                {renderHeading(
+                    "Faculty seat booking",
+                    "Reserve Your Seat",
+                    "Choose one of today's faculty departures, a travel date and one of the six reserved seats."
                 )}
 
-                {reservationMessage && <p className="dashboard-message" role="status">{reservationMessage}</p>}
-                {reservationActionError && <p className="dashboard-error" role="alert">{reservationActionError}</p>}
+                <div className="fac-reserve">
+                    <section className="fac-card fac-reserve-form" aria-labelledby="fac-trip-title">
+                        <h2 id="fac-trip-title" className="fac-card-title">1. Choose your trip</h2>
+                        <div className="txd-field">
+                            <label className="txd-field-label" htmlFor="fac-reserve-schedule">Selected departure</label>
+                            <select id="fac-reserve-schedule" value={selectedScheduleId} onChange={e => {
+                                setSelectedScheduleId(e.target.value);
+                                setSelectedSeatNumber("");
+                                setReservationMessage("");
+                                setReservationActionError("");
+                            }}>
+                                <option value="">Choose a departure</option>
+                                {renderScheduleOptions()}
+                            </select>
+                        </div>
+                        <div className="txd-field">
+                            <label className="txd-field-label" htmlFor="fac-travel-date">Travel date</label>
+                            <input id="fac-travel-date" type="date" min={getLocalDateString()} value={selectedTravelDate} onChange={e => {
+                                setSelectedTravelDate(e.target.value);
+                                setReservationMessage("");
+                                setReservationActionError("");
+                            }} />
+                        </div>
+
+                        {selectedScheduleId && !seatLoading && !seatError && (
+                            <dl className="fac-summary">
+                                <div><dt>Travel date</dt><dd>{formatTravelDate(selectedTravelDate)}</dd></div>
+                                <div><dt>Available faculty seats</dt><dd>{availableSeats.length} of 6</dd></div>
+                                <div><dt>Booked faculty seats</dt><dd>{bookedSeats.length} of 6</dd></div>
+                                {selectedTrip && selectedTravelDate === tripsTravelDate && (
+                                    <div><dt>Today's trip</dt><dd>{TRIP_STATUS_LABELS[selectedTrip.status] || selectedTrip.status}</dd></div>
+                                )}
+                            </dl>
+                        )}
+                    </section>
+
+                    <section className="fac-card fac-reserve-seats" aria-labelledby="fac-seat-title">
+                        <h2 id="fac-seat-title" className="fac-card-title">2. Pick a faculty seat</h2>
+
+                        {!selectedScheduleId && <DashboardState variant="empty" compact message={tripsLoading || tripsError || todayTrips.length > 0 ? "Select a departure to check seat availability." : "No faculty departures are available today."} />}
+                        {seatLoading && <DashboardState variant="loading" compact title="Checking seat availability..." />}
+                        {seatError && (
+                            <DashboardState
+                                variant="error"
+                                compact
+                                title="Seat availability unavailable"
+                                message={seatError}
+                                action={<Button variant="secondary" icon="refresh" onClick={loadAvailableSeats}>Try again</Button>}
+                            />
+                        )}
+
+                        {selectedScheduleId && !seatLoading && !seatError && (
+                            <>
+                                <div className="fac-bus-map">
+                                    <div className="fac-bus-front">
+                                        <span>Front of bus</span>
+                                        <span className="fac-driver"><Icon name="bus" size={16} /> Driver</span>
+                                    </div>
+                                    <div className="fac-seat-grid" role="group" aria-label="Faculty seats">
+                                        {[1, 2, 3, 4, 5, 6].map(function (seatNumber) {
+                                            const available = availableSeats.includes(seatNumber);
+                                            const booked = bookedSeats.includes(seatNumber);
+                                            const selected = Number(selectedSeatNumber) === seatNumber;
+                                            const label = booked ? "Booked" : selected ? "Selected" : available ? "Available" : "Unavailable";
+                                            return (
+                                                <button
+                                                    key={seatNumber}
+                                                    type="button"
+                                                    disabled={!available || reservationActionLoading}
+                                                    onClick={() => {
+                                                        setSelectedSeatNumber(selected ? "" : String(seatNumber));
+                                                        setReservationActionError("");
+                                                        setReservationMessage("");
+                                                    }}
+                                                    className={getSeatClass(seatNumber)}
+                                                    aria-pressed={selected}
+                                                    aria-label={`Seat ${seatNumber}, ${label.toLowerCase()}`}
+                                                >
+                                                    <span className="fac-seat-number">{seatNumber}</span>
+                                                    <span className="fac-seat-status">{label}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                                <ul className="fac-legend" aria-label="Seat legend">
+                                    <li><i className="fac-legend-dot is-available" aria-hidden="true" />Available</li>
+                                    <li><i className="fac-legend-dot is-selected" aria-hidden="true" />Selected</li>
+                                    <li><i className="fac-legend-dot is-booked" aria-hidden="true" />Booked</li>
+                                    <li><i className="fac-legend-dot is-unavailable" aria-hidden="true" />Unavailable</li>
+                                </ul>
+                                <div className="fac-reserve-bar">
+                                    <p className="fac-selection" aria-live="polite">
+                                        {selectedSeatNumber ? `You selected seat ${selectedSeatNumber}.` : "Click an available seat to select it."}
+                                    </p>
+                                    <Button
+                                        variant="primary"
+                                        icon="check"
+                                        onClick={handleReserveSeat}
+                                        disabled={!selectedSeatNumber || reservationActionLoading}
+                                        loading={reservationActionLoading}
+                                    >
+                                        {reservationActionLoading ? "Processing..." : "Reserve Seat"}
+                                    </Button>
+                                </div>
+                            </>
+                        )}
+                    </section>
+                </div>
+
+                {renderActionFeedback()}
             </>
         );
     }
@@ -609,251 +762,233 @@ function FacultyDashboard({ user, onLogout }) {
     function renderMyReservations() {
         return (
             <>
-                <div className="faculty-view-heading">
-                    <span>YOUR BOOKINGS</span>
-                    <h1>My Reservations</h1>
-                    <p>Review your faculty seat reservations and their current status.</p>
-                </div>
-
-                <div className="faculty-refresh-row">
-                    <button type="button" onClick={loadMyReservations} disabled={reservationLoading}>
+                {renderHeading(
+                    "Your bookings",
+                    "My Reservations",
+                    "Review your faculty seat reservations and their current status.",
+                    <Button variant="secondary" icon="refresh" onClick={loadMyReservations} disabled={reservationLoading}>
                         {reservationLoading ? "Loading..." : "Refresh reservations"}
-                    </button>
-                </div>
-
-                {reservationLoading && <p className="dashboard-message">Loading reservations...</p>}
-                {reservationError && <div className="dashboard-error" role="alert">{reservationError}</div>}
-
-                {!reservationLoading && !reservationError && reservations.length === 0 && (
-                    <p className="dashboard-message">You have not made any faculty seat reservations yet.</p>
+                    </Button>
                 )}
 
-                <div className="dashboard-bus-grid">
+                {renderActionFeedback()}
+
+                {reservationLoading && <DashboardState variant="loading" compact title="Loading reservations..." />}
+                {reservationError && <DashboardState variant="error" compact title="Reservations unavailable" message={reservationError} />}
+                {!reservationLoading && !reservationError && reservations.length === 0 && (
+                    <DashboardState variant="empty" compact message="You have not made any faculty seat reservations yet." />
+                )}
+
+                <div className="fac-card-grid">
                     {reservations.map(function (reservation) {
                         const active = reservation.status === "active";
-
+                        const todayTrip = todayTrips.find(function (trip) {
+                            return String(trip.myReservation?.id) === String(reservation._id);
+                        });
                         return (
-                            <article className="dashboard-bus-card" key={reservation._id}>
-                                <div className="dashboard-bus-card-top">
-                                    <div>
-                                        <span className="dashboard-bus-label">SEAT {reservation.seatNumber}</span>
-                                        <h3>{getReservationScheduleName(reservation)}</h3>
+                            <article className={`fac-card fac-ticket${active ? "" : " is-cancelled"}`} key={reservation._id}>
+                                <div className="fac-ticket-seat" aria-hidden="true">
+                                    <span>Seat</span>
+                                    <strong>{reservation.seatNumber}</strong>
+                                </div>
+                                <div className="fac-ticket-body">
+                                    <div className="fac-card-head">
+                                        <div>
+                                            <span className="fac-card-kicker">Seat {reservation.seatNumber}</span>
+                                            <h2 className="fac-card-title">{getReservationScheduleName(reservation)}</h2>
+                                        </div>
+                                        <StatusBadge tone={active ? "success" : "error"}>{active ? "Active" : "Cancelled"}</StatusBadge>
                                     </div>
-                                    <span className={active ? "dashboard-status available" : "dashboard-status full"}>
-                                        {active ? "Active" : "Cancelled"}
-                                    </span>
+                                    <dl className="fac-details">
+                                        <div><dt>Travel date</dt><dd>{formatTravelDate(reservation.travelDate)}</dd></div>
+                                        <div><dt>Departure</dt><dd>{formatScheduleTime(reservation.departureTime || reservation.schedule?.departureTime)}</dd></div>
+                                        <div><dt>Direction</dt><dd>{getScheduleDirection(reservation.direction)}</dd></div>
+                                        <div><dt>Status</dt><dd>{reservation.status}</dd></div>
+                                        {todayTrip && (
+                                            <div><dt>Today's trip</dt><dd>{TRIP_STATUS_LABELS[todayTrip.status] || todayTrip.status}</dd></div>
+                                        )}
+                                        <div className="fac-details-wide"><dt>Assigned bus</dt><dd>{getReservationBusName(reservation)}</dd></div>
+                                    </dl>
+                                    {active && (
+                                        <div className="fac-card-actions">
+                                            <Button
+                                                variant="danger"
+                                                icon="close"
+                                                disabled={reservationActionLoading || reservationLoading}
+                                                onClick={() => handleCancelReservation(reservation._id)}
+                                            >
+                                                {reservationActionLoading ? "Processing..." : "Cancel reservation"}
+                                            </Button>
+                                        </div>
+                                    )}
                                 </div>
-
-                                <div className="dashboard-bus-details">
-                                    <p><strong>Travel date</strong><span>{formatTravelDate(reservation.travelDate)}</span></p>
-                                    <p><strong>Direction</strong><span>{getScheduleDirection(reservation.direction)}</span></p>
-                                    <p><strong>Assigned bus</strong><span>{getReservationBusName(reservation)}</span></p>
-                                    <p><strong>Departure</strong><span>{formatScheduleTime(reservation.departureTime || reservation.schedule?.departureTime)}</span></p>
-                                    <p><strong>Status</strong><span>{reservation.status}</span></p>
-                                </div>
-
-                                {active && (
-                                    <button
-                                        type="button"
-                                        className="dashboard-view-button"
-                                        disabled={reservationActionLoading}
-                                        onClick={() => handleCancelReservation(reservation._id)}
-                                    >
-                                        {reservationActionLoading ? "Processing..." : "Cancel reservation"}
-                                    </button>
-                                )}
                             </article>
                         );
                     })}
                 </div>
-
-                {reservationMessage && <p className="dashboard-message" role="status">{reservationMessage}</p>}
-                {reservationActionError && <p className="dashboard-error" role="alert">{reservationActionError}</p>}
             </>
         );
     }
 
+    const orderedTrips = TRIP_STATUS_ORDER.flatMap(function (status) {
+        return todayTrips.filter(function (trip) {
+            return trip.status === status;
+        });
+    });
+
+    function trackTrip(trip) {
+        setSelectedScheduleId(trip.schedule?.id || "");
+        setSelectedSeatNumber("");
+        navigateTo("bus");
+    }
+
+    const services = [
+        { id: "schedules", icon: "calendar", title: "Transport Schedules", text: "See today's departures, directions and assigned buses.", link: "See today's departures" },
+        { id: "bus", icon: "bus", title: "Live Bus Tracking", text: "View your assigned bus information and follow its latest GPS location.", link: "Track your bus" },
+        { id: "reservation", icon: "seat", title: "Seat Reservation", text: "Choose a travel date and reserve one of the available faculty seats.", link: "Reserve a seat" },
+        { id: "my-reservations", icon: "ticket", title: "My Reservations", text: "Check your booking details, travel dates and reservation status.", link: "View reservations" }
+    ];
+
     return (
-        <main className="faculty-dashboard faculty-landing-page">
-            {sidebarOpen && (
-                <div className="faculty-sidebar-overlay" onClick={() => setSidebarOpen(false)} />
-            )}
-
-            <aside className={`faculty-sidebar ${sidebarOpen ? "open" : ""}`} aria-hidden={!sidebarOpen} inert={!sidebarOpen}>
-                <div className="faculty-sidebar-header">
-                    <div>
-                        <span className="faculty-sidebar-brand">DIU TransportX</span>
-                        <p>Faculty Portal</p>
-                    </div>
-                    <button type="button" className="faculty-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
-                        &times;
-                    </button>
-                </div>
-
-                <nav className="faculty-sidebar-nav">
-                    {navigationItems.map(item => (
-                        <button
-                            type="button"
-                            key={item.id}
-                            className={activeSection === item.id ? "active" : ""}
-                            onClick={() => navigateTo(item.id)}
-                        >
-                            <span className="faculty-nav-icon">{item.icon}</span>
-                            {item.label}
-                        </button>
-                    ))}
-                </nav>
-
-                <div className="faculty-sidebar-footer">
-                    <span>{user?.name || "Faculty Member"}</span>
-                    <button type="button" onClick={onLogout}>Log out</button>
-                </div>
-            </aside>
-
-            <header className="faculty-landing-header">
-                <button
-                    type="button"
-                    className="faculty-menu-button"
-                    onClick={() => setSidebarOpen(true)}
-                    aria-label="Open navigation menu"
-                    aria-expanded={sidebarOpen}
-                >
-                    <span />
-                    <span />
-                    <span />
-                </button>
-
-                <button type="button" className="faculty-brand" onClick={() => navigateTo("home")}>
-                    <span className="faculty-brand-mark">T</span>
-                    <span>DIU <strong>TransportX</strong></span>
-                </button>
-
-                <nav className="faculty-header-nav">
-                    <button type="button" onClick={() => navigateTo("home")}>Home</button>
-                    <button type="button" onClick={() => navigateTo("schedules")}>Schedules</button>
-                    <button type="button" onClick={() => navigateTo("reservation")}>Reservations</button>
-                </nav>
-
-                <div className="faculty-header-user">
-                    <span className="faculty-user-avatar">{(user?.name || "F").charAt(0).toUpperCase()}</span>
-                    <span>{user?.name || "Faculty"}</span>
-                </div>
-            </header>
-
+        <DashboardLayout
+            user={user}
+            onLogout={onLogout}
+            portalLabel={PORTAL_LABELS.faculty}
+            navGroups={FACULTY_NAV}
+            activeNavId={activeSection}
+            onNavigate={navigateTo}
+        >
+        <div className="fac-page">
             {activeSection === "home" ? (
                 <>
-                    <section className="faculty-hero">
-                        <div className="faculty-hero-overlay" />
-                        <div className="faculty-hero-content">
-                            <span className="faculty-hero-tag">DAFFODIL INTERNATIONAL UNIVERSITY</span>
-                            <h1>Your Journey.<br />Connected with DIU.</h1>
-                            <p>
-                                Welcome, {user?.name?.split(" ")[0] || "Faculty"}.
-                                Access your transport schedules, track your assigned bus
-                                and reserve your faculty seat in one place.
-                            </p>
-                            <button type="button" onClick={() => navigateTo("schedules")}>
-                                Explore Transport Services <span>→</span>
-                            </button>
+                    <DashboardPhotoBanner
+                        eyebrow="Daffodil International University"
+                        title={<>Your Journey.<br />Connected with DIU.</>}
+                        description={
+                            `Welcome, ${user?.name?.split(" ")[0] || "Faculty"}. ` +
+                            "Access your transport schedules, track your assigned bus " +
+                            "and reserve your faculty seat in one place."
+                        }
+                        actions={
+                            <Button
+                                variant="primary"
+                                icon="arrowRight"
+                                iconPosition="end"
+                                onClick={() => navigateTo("schedules")}
+                            >
+                                Explore Transport Services
+                            </Button>
+                        }
+                    />
+
+                    <section className="fac-card fac-trips" aria-labelledby="fac-trips-title">
+                        <div className="fac-card-head">
+                            <div>
+                                <span className="fac-card-kicker">Today</span>
+                                <h2 id="fac-trips-title" className="fac-card-title">Today's trips</h2>
+                                <p className="fac-muted">Faculty-eligible trips with their current status. Updates every 10 seconds.</p>
+                            </div>
                         </div>
-                        <div className="faculty-hero-bottom">
-                            <span>DIU TRANSPORTX</span>
-                            <span>SMART CAMPUS TRANSPORT EXPERIENCE</span>
-                        </div>
+
+                        {tripsLoading && todayTrips.length === 0 && (
+                            <DashboardState variant="loading" compact title="Loading today's trips..." />
+                        )}
+                        {tripsError && (
+                            <DashboardState
+                                variant="error"
+                                compact
+                                title="Today's trips unavailable"
+                                message={todayTrips.length > 0 ? `${tripsError} Showing the last update.` : tripsError}
+                                action={<Button variant="secondary" icon="refresh" onClick={retryTodayTrips}>Try again</Button>}
+                            />
+                        )}
+                        {!tripsLoading && !tripsError && todayTrips.length === 0 && (
+                            <DashboardState
+                                variant="empty"
+                                compact
+                                title="No eligible trips yet today"
+                                message="Trips appear here once they are created for today."
+                            />
+                        )}
+                        {orderedTrips.length > 0 && (
+                            <ol className="fac-trip-list">
+                                {orderedTrips.map(function (trip) {
+                                    const isCompleted = trip.status === "completed";
+                                    return (
+                                        <li key={trip.id} className={`fac-trip${isCompleted ? " is-completed" : ""}`}>
+                                            <div className="fac-trip-time">
+                                                <strong>{formatScheduleTime(trip.departureTime)}</strong>
+                                                <span>{getScheduleDirection(trip.direction)}</span>
+                                            </div>
+                                            <div className="fac-trip-main">
+                                                <strong>{trip.route?.routeNumber || "Route"} — {trip.route?.routeName || "Route details unavailable"}</strong>
+                                                <span className="fac-muted">
+                                                    {trip.bus?.busNumber ? `Bus ${trip.bus.busNumber}` : "Bus unavailable"}
+                                                    {trip.destination?.name ? ` · To ${trip.destination.name}` : ""}
+                                                </span>
+                                                <span className="fac-trip-tags">
+                                                    <StatusBadge tone={TRIP_STATUS_TONES[trip.status] || "neutral"}>{TRIP_STATUS_LABELS[trip.status] || trip.status}</StatusBadge>
+                                                    {trip.liveLocation && <StatusBadge tone="success">Live location</StatusBadge>}
+                                                    {trip.lastKnownLocation && <StatusBadge tone="neutral">Location not live</StatusBadge>}
+                                                    {trip.myReservation && <StatusBadge tone="info">Your seat {trip.myReservation.seatNumber}</StatusBadge>}
+                                                </span>
+                                            </div>
+                                            {!isCompleted && trip.schedule?.id && (
+                                                <Button variant="secondary" size="sm" icon="pin" onClick={() => trackTrip(trip)} aria-label={`View bus ${trip.bus?.busNumber || ""} for the ${formatScheduleTime(trip.departureTime)} trip`}>
+                                                    View bus
+                                                </Button>
+                                            )}
+                                        </li>
+                                    );
+                                })}
+                            </ol>
+                        )}
                     </section>
 
-                    <section className="faculty-home-services">
-                        <div className="faculty-home-heading">
-                            <span>YOUR TRANSPORT PORTAL</span>
-                            <h2>How can we help you today?</h2>
+                    <section className="fac-home" aria-labelledby="fac-home-title">
+                        <div className="fac-home-heading">
+                            <span className="fac-card-kicker">Your transport portal</span>
+                            <h2 id="fac-home-title">How can we help you today?</h2>
                             <p>Everything you need for your university transportation, in one place.</p>
                         </div>
-
-                        <div className="faculty-service-grid">
-                            <button type="button" className="faculty-service-card" onClick={() => navigateTo("schedules")}>
-                                <span className="faculty-service-icon">▤</span>
-                                <span className="faculty-service-number">01</span>
-                                <h3>Transport Schedules</h3>
-                                <p>Explore available routes, departure times, directions and assigned buses.</p>
-                                <span className="faculty-service-link">Explore schedules →</span>
-                            </button>
-
-                            <button type="button" className="faculty-service-card" onClick={() => navigateTo("bus")}>
-                                <span className="faculty-service-icon">🚌</span>
-                                <span className="faculty-service-number">02</span>
-                                <h3>Live Bus Tracking</h3>
-                                <p>View your assigned bus information and follow its latest GPS location.</p>
-                                <span className="faculty-service-link">Track your bus →</span>
-                            </button>
-
-                            <button type="button" className="faculty-service-card" onClick={() => navigateTo("reservation")}>
-                                <span className="faculty-service-icon">▦</span>
-                                <span className="faculty-service-number">03</span>
-                                <h3>Seat Reservation</h3>
-                                <p>Choose a travel date and reserve one of the available faculty seats.</p>
-                                <span className="faculty-service-link">Reserve a seat →</span>
-                            </button>
-
-                            <button type="button" className="faculty-service-card" onClick={() => navigateTo("my-reservations")}>
-                                <span className="faculty-service-icon">▣</span>
-                                <span className="faculty-service-number">04</span>
-                                <h3>My Reservations</h3>
-                                <p>Check your booking details, travel dates and reservation status.</p>
-                                <span className="faculty-service-link">View reservations →</span>
-                            </button>
+                        <div className="fac-service-grid">
+                            {services.map(function (service, index) {
+                                return (
+                                    <button key={service.id} type="button" className="fac-service" onClick={() => navigateTo(service.id)}>
+                                        <span className="fac-service-top">
+                                            <span className="fac-service-icon"><Icon name={service.icon} size={22} /></span>
+                                            <span className="fac-service-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                                        </span>
+                                        <span className="fac-service-title">{service.title}</span>
+                                        <span className="fac-service-text">{service.text}</span>
+                                        <span className="fac-service-link">{service.link} <Icon name="arrowRight" size={16} /></span>
+                                    </button>
+                                );
+                            })}
                         </div>
                     </section>
 
-                    <section className="faculty-home-info">
+                    <section className="fac-cta" aria-labelledby="fac-cta-title">
                         <div>
-                            <span>BUILT FOR THE DIU COMMUNITY</span>
-                            <h2>A simpler way to manage your campus journey.</h2>
+                            <span className="fac-card-kicker">Built for the DIU community</span>
+                            <h2 id="fac-cta-title">A simpler way to manage your campus journey.</h2>
                             <p>Find transport information, check your assigned bus and manage faculty seat reservations through DIU TransportX.</p>
                         </div>
-                        <button type="button" onClick={() => navigateTo("schedules")}>View schedules →</button>
+                        <Button variant="secondary" icon="arrowRight" iconPosition="end" onClick={() => navigateTo("schedules")}>
+                            View today's departures
+                        </Button>
                     </section>
                 </>
             ) : (
-                <section className="faculty-content-view">
-                    <div className="faculty-content-topbar">
-                        <button type="button" onClick={() => navigateTo("home")}>← Back to Home</button>
-                        <span>DIU TransportX / {navigationItems.find(item => item.id === activeSection)?.label}</span>
-                    </div>
-
+                <section className="fac-view">
                     {activeSection === "schedules" && renderSchedules()}
                     {activeSection === "bus" && renderAssignedBus()}
                     {activeSection === "reservation" && renderReservation()}
                     {activeSection === "my-reservations" && renderMyReservations()}
                 </section>
             )}
-
-            <footer className="faculty-landing-footer">
-                <div className="faculty-footer-main">
-                    <div>
-                        <div className="faculty-footer-brand">DIU <strong>TransportX</strong></div>
-                        <p>Making university transportation information easier to access for the DIU community.</p>
-                    </div>
-
-                    <div className="faculty-footer-links">
-                        <strong>Quick Links</strong>
-                        <button type="button" onClick={() => navigateTo("home")}>Home</button>
-                        <button type="button" onClick={() => navigateTo("schedules")}>Transport Schedules</button>
-                        <button type="button" onClick={() => navigateTo("reservation")}>Seat Reservation</button>
-                    </div>
-
-                    <div className="faculty-footer-links">
-                        <strong>Faculty Services</strong>
-                        <button type="button" onClick={() => navigateTo("bus")}>Live Bus Tracking</button>
-                        <button type="button" onClick={() => navigateTo("my-reservations")}>My Reservations</button>
-                    </div>
-                </div>
-
-                <div className="faculty-footer-bottom">
-                    <span>© {new Date().getFullYear()} DIU TransportX</span>
-                    <span>Daffodil International University</span>
-                </div>
-            </footer>
-        </main>
+        </div>
+        </DashboardLayout>
     );
 }
 

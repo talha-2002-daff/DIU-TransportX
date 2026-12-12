@@ -1,6 +1,22 @@
 
 const mongoose = require("mongoose");
 
+const routeSnapshotSchema = new mongoose.Schema(
+    {
+        routeNumber: {
+            type: String,
+            default: null
+        },
+        routeName: {
+            type: String,
+            default: null
+        }
+    },
+    {
+        _id: false
+    }
+);
+
 const tripSchema = new mongoose.Schema(
     {
         schedule: {
@@ -50,6 +66,21 @@ const tripSchema = new mongoose.Schema(
         completedAt: {
             type: Date,
             default: null
+        },
+        // History recorded when the trip is generated. Trips generated before
+        // these fields existed do not have them. Not used for authorization.
+        // select: false keeps them out of existing queries and API responses;
+        // read them with .select("+driver +routeSnapshot").
+        driver: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+            select: false
+        },
+        routeSnapshot: {
+            type: routeSnapshotSchema,
+            default: null,
+            select: false
         }
     },
     {
