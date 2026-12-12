@@ -186,7 +186,7 @@
 }
 
 .stu-departure-time span,
-.stu-departure-route span {
+.stu-departure-route > span {
     color: var(--tx-text-secondary);
     font-size: var(--tx-text-xs);
     font-weight: var(--tx-weight-medium);
@@ -204,9 +204,9 @@
     overflow-wrap: anywhere;
 }
 
-.stu-departure-route span {
+.stu-departure-route > span {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 6px;
 }
@@ -569,4 +569,41 @@
     .stu-action:hover {
         transform: none;
     }
+}
+
+/* Today's trip lifecycle (student trips endpoint) */
+.stu-completions {
+    display: grid;
+    gap: var(--tx-space-2);
+}
+
+.stu-departure-route > .stu-trip-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tx-space-2);
+    margin-top: var(--tx-space-1);
+}
+
+.stu-departure.is-completed {
+    background: var(--tx-color-bg);
+}
+
+.stu-departure.is-completed .stu-departure-time {
+    border-right-color: var(--tx-color-border);
+}
+
+.stu-departure.is-completed .stu-departure-time strong {
+    color: var(--tx-text-secondary);
+}
+
+.stu-refresh-warning {
+    border-color: var(--tx-warning-border);
+    background: var(--tx-warning-bg);
+    color: var(--tx-warning-text);
+}
+
+.stu-refresh-warning button:disabled,
+.stu-action:disabled {
+    cursor: wait;
+    opacity: 0.65;
 }

@@ -23,12 +23,14 @@ router.post(
 router.get(
     "/",
     authMiddleware,
+    roleMiddleware("admin"),
     getAllSchedules
 );
 
 router.get(
     "/:id",
     authMiddleware,
+    roleMiddleware("admin"),
     getScheduleById
 );
 

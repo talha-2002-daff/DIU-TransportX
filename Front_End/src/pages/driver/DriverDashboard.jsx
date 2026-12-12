@@ -43,11 +43,12 @@ function DriverDashboard({ user, onLogout }) {
     const [bus, setBus] = useState(null);
     const [trips, setTrips] = useState([]);
     const [selectedTripId, setSelectedTripId] = useState("");
+    const [checkedTripId, setCheckedTripId] = useState("");
     const [boardings, setBoardings] = useState([]);
     const [tripOccupancy, setTripOccupancy] = useState(null);
 
     const [loading, setLoading] = useState(true);
-    const [tripsLoading, setTripsLoading] = useState(false);
+    const [tripsLoading, setTripsLoading] = useState(true);
     const [boardingsLoading, setBoardingsLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [tripActionLoading, setTripActionLoading] = useState(false);
@@ -60,22 +61,34 @@ function DriverDashboard({ user, onLogout }) {
     const [boardingsError, setBoardingsError] = useState("");
 
     const watchIdRef = useRef(null);
+    const tripsRequestRef = useRef({ sent: 0, settled: 0 });
 
-    async function loadDriverTrips(showLoader = true) {
-        try {
-            if (showLoader) {
-                setTripsLoading(true);
-            }
+    if (checkedTripId !== selectedTripId) {
+        setCheckedTripId(selectedTripId);
+        setBoardings([]);
+        setTripOccupancy(null);
+        setBoardingsError("");
+        setBoardingsLoading(Boolean(selectedTripId));
+    }
 
-            setTripsError("");
+    function requestDriverTrips() {
+        const tracker = tripsRequestRef.current;
 
-            const result = await apiRequest("/buses/driver/trips");
+        tracker.sent += 1;
+        const requestId = tracker.sent;
 
+        return apiRequest("/buses/driver/trips").then(function (result) {
             if (!result.success) {
                 throw new Error(
                     result.message || "Could not load today's trips."
                 );
             }
+
+            if (requestId < tracker.settled) {
+                return;
+            }
+
+            tracker.settled = requestId;
 
             const loadedTrips = result.trips || [];
 
@@ -106,48 +119,28 @@ function DriverDashboard({ user, onLogout }) {
                     ? loadedTrips[0]._id
                     : "";
             });
-        } catch (err) {
-            setTripsError(err.message);
-        } finally {
-            if (showLoader) {
-                setTripsLoading(false);
+
+            setTripsError("");
+            setTripsLoading(false);
+        }).catch(function (err) {
+            if (requestId < tracker.settled) {
+                return;
             }
-        }
+
+            tracker.settled = requestId;
+            setTripsError(err.message);
+            setTripsLoading(false);
+        });
     }
 
-    async function loadTripBoardings(tripId, showLoader = true) {
-        if (!tripId) {
-            setBoardings([]);
-            setTripOccupancy(null);
-            return;
+    async function loadDriverTrips(showLoader = true) {
+        if (showLoader) {
+            setTripsLoading(true);
         }
 
-        try {
-            if (showLoader) {
-                setBoardingsLoading(true);
-            }
+        setTripsError("");
 
-            setBoardingsError("");
-
-            const result = await apiRequest(
-                `/buses/driver/boardings?tripId=${encodeURIComponent(tripId)}`
-            );
-
-            if (!result.success) {
-                throw new Error(
-                    result.message || "Could not load boarding records."
-                );
-            }
-
-            setBoardings(result.boardings || []);
-            setTripOccupancy(result.occupancy || null);
-        } catch (err) {
-            setBoardingsError(err.message);
-        } finally {
-            if (showLoader) {
-                setBoardingsLoading(false);
-            }
-        }
+        await requestDriverTrips();
     }
 
     useEffect(function () {
@@ -195,10 +188,11 @@ function DriverDashboard({ user, onLogout }) {
             return;
         }
 
-        loadDriverTrips();
+        requestDriverTrips();
 
         const intervalId = setInterval(function () {
-            loadDriverTrips(false);
+            setTripsError("");
+            requestDriverTrips();
         }, 10000);
 
         return function () {
@@ -208,18 +202,55 @@ function DriverDashboard({ user, onLogout }) {
 
     useEffect(function () {
         if (!selectedTripId) {
-            setBoardings([]);
-            setTripOccupancy(null);
             return;
         }
 
-        loadTripBoardings(selectedTripId);
+        let isCurrent = true;
+        let sent = 0;
+        let settled = 0;
+
+        function requestTripBoardings() {
+            sent += 1;
+            const requestId = sent;
+
+            apiRequest(
+                `/buses/driver/boardings?tripId=${encodeURIComponent(selectedTripId)}`
+            ).then(function (result) {
+                if (!result.success) {
+                    throw new Error(
+                        result.message || "Could not load boarding records."
+                    );
+                }
+
+                if (!isCurrent || requestId < settled) {
+                    return;
+                }
+
+                settled = requestId;
+                setBoardings(result.boardings || []);
+                setTripOccupancy(result.occupancy || null);
+                setBoardingsError("");
+                setBoardingsLoading(false);
+            }).catch(function (err) {
+                if (!isCurrent || requestId < settled) {
+                    return;
+                }
+
+                settled = requestId;
+                setBoardingsError(err.message);
+                setBoardingsLoading(false);
+            });
+        }
+
+        requestTripBoardings();
 
         const intervalId = setInterval(function () {
-            loadTripBoardings(selectedTripId, false);
+            setBoardingsError("");
+            requestTripBoardings();
         }, 10000);
 
         return function () {
+            isCurrent = false;
             clearInterval(intervalId);
         };
     }, [selectedTripId]);

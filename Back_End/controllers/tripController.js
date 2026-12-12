@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const Trip = require("../models/Trip");
 const Schedule = require("../models/Schedule");
 const Bus = require("../models/Bus");
+const { getDirectionError } = require("../utils/routeStops");
 
 function validateTravelDate(date) {
     if (
@@ -51,7 +52,7 @@ async function generateDailyTrips(req, res, next) {
         const schedules = await Schedule.find({
             isActive: true,
             dayType
-        }).populate("route", "routeNumber routeName");
+        }).populate("route", "routeNumber routeName stops directions");
 
         if (schedules.length === 0) {
             return res.status(200).json({
@@ -76,9 +77,12 @@ async function generateDailyTrips(req, res, next) {
             })
         );
 
-        const occupiedBusTimes = new Set(
+        const occupiedBusTimes = new Map(
             existingTrips.map(function (trip) {
-                return `${trip.bus.toString()}_${trip.departureTime}`;
+                return [
+                    `${trip.bus.toString()}_${trip.departureTime}`,
+                    trip.schedule.toString()
+                ];
             })
         );
 
@@ -106,10 +110,24 @@ async function generateDailyTrips(req, res, next) {
                 continue;
             }
 
+            const directionError = getDirectionError(
+                schedule.route,
+                schedule.direction
+            );
+
+            if (directionError) {
+                skippedTrips.push({
+                    scheduleId,
+                    reason: directionError
+                });
+
+                continue;
+            }
+
             const bus = await Bus.findOne({
                 _id: schedule.bus,
                 isActive: true
-            }).select("_id");
+            }).select("_id busNumber assignedDriver");
 
             if (!bus) {
                 skippedTrips.push({
@@ -125,7 +143,8 @@ async function generateDailyTrips(req, res, next) {
             if (occupiedBusTimes.has(departureKey)) {
                 skippedTrips.push({
                     scheduleId,
-                    reason: "Another trip uses the same bus at this departure time"
+                    reason: `Another trip uses the same bus at this departure time: bus ${bus.busNumber} at ${schedule.departureTime}`,
+                    conflictingScheduleId: occupiedBusTimes.get(departureKey)
                 });
 
                 continue;
@@ -137,7 +156,12 @@ async function generateDailyTrips(req, res, next) {
                 bus: schedule.bus,
                 travelDate: date,
                 direction: schedule.direction,
-                departureTime: schedule.departureTime
+                departureTime: schedule.departureTime,
+                driver: bus.assignedDriver || null,
+                routeSnapshot: {
+                    routeNumber: schedule.route.routeNumber,
+                    routeName: schedule.route.routeName
+                }
             };
 
             try {
@@ -146,7 +170,7 @@ async function generateDailyTrips(req, res, next) {
                 createdTrips.push(trip);
 
                 existingScheduleIds.add(scheduleId);
-                occupiedBusTimes.add(departureKey);
+                occupiedBusTimes.set(departureKey, scheduleId);
             } catch (error) {
                 if (error.code === 11000) {
                     skippedTrips.push({

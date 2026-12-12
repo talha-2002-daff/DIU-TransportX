@@ -1,7 +1,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getStudentBusInformation } from "../../services/bussService.js";
+import { getStudentBusInformation, getStudentTodayTrips } from "../../services/bussService.js";
 import { apiRequest } from "../../services/api.js";
+import { expireLiveLocations } from "../../utils/liveLocation.js";
 import GoogleParkingMap from "../../components/bus/GoogleParkingMap.jsx";
 import QrScanner from "../../components/bus/QrScanner.jsx";
 import "../../styles/dashboard.css";
@@ -48,16 +49,59 @@ function getGreeting(minutes) {
     return "Good evening";
 }
 
-function getScheduleMinutes(time) {
-    const match = /^(\d{2}):(\d{2})$/.exec(time || "");
-    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
 function formatLiveStatus(status) {
     if (status === "on_route") return "On route";
     if (status === "parked") return "Parked";
     if (status === "offline") return "Offline";
     return status || "Unknown";
+}
+
+const QR_VERIFY_TIMEOUT_MS = 20000;
+const LIVE_TRIP_STATUSES = ["boarding", "in_progress"];
+const TRIP_STATUS_ORDER = ["in_progress", "boarding", "scheduled", "completed"];
+const TRIP_STATUS_LABELS = {
+    scheduled: "Scheduled",
+    boarding: "Boarding",
+    in_progress: "In progress",
+    completed: "Completed"
+};
+const TRIP_STATUS_TONES = {
+    scheduled: "info",
+    boarding: "warning",
+    in_progress: "success",
+    completed: "neutral"
+};
+const NO_LIVE_LOCATION = {
+    isLocationSharing: false,
+    status: null,
+    direction: null,
+    latitude: null,
+    longitude: null,
+    updatedAt: null
+};
+
+function getValidLiveLocation(trip) {
+    const location = trip?.liveLocation;
+
+    if (!location || !LIVE_TRIP_STATUSES.includes(trip.status)) {
+        return null;
+    }
+
+    const latitude = Number(location.latitude);
+    const longitude = Number(location.longitude);
+
+    if (
+        location.latitude === null ||
+        location.longitude === null ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        Math.abs(latitude) > 90 ||
+        Math.abs(longitude) > 180
+    ) {
+        return null;
+    }
+
+    return location;
 }
 
 function StudentDashboard({ user, onLogout }) {
@@ -67,19 +111,27 @@ function StudentDashboard({ user, onLogout }) {
     const [search, setSearch] = useState("");
     const [destination, setDestination] = useState("");
     const [selectedBus, setSelectedBus] = useState(null);
+    const [checkedFilters, setCheckedFilters] = useState({ destination, search, buses });
 
-    const [schedules, setSchedules] = useState([]);
-    const [scheduleLoading, setScheduleLoading] = useState(true);
-    const [scheduleError, setScheduleError] = useState("");
+    const [tripData, setTripData] = useState({ trips: [], requestedAt: 0 });
+    const [locationClock, setLocationClock] = useState(0);
+    const todayTrips = expireLiveLocations(
+        tripData.trips,
+        locationClock - tripData.requestedAt
+    );
+    const [tripsLoading, setTripsLoading] = useState(true);
+    const [tripsError, setTripsError] = useState("");
+    const busesRequestRef = useRef({ inFlight: false, mounted: false });
+    const tripsRequestRef = useRef({ id: 0, inFlight: false, mounted: false });
+
     const [scheduleDirectionFilter, setScheduleDirectionFilter] = useState("all");
-    const [scheduleDayFilter, setScheduleDayFilter] = useState("all");
 
     const [isScannerOpen, setIsScannerOpen] = useState(false);
     const [activeSection, setActiveSection] = useState("home");
-    const [scannedToken, setScannedToken] = useState("");
     const [scanMessage, setScanMessage] = useState("");
     const [isVerifying, setIsVerifying] = useState(false);
     const [verifiedBus, setVerifiedBus] = useState(null);
+    const verifyingRef = useRef(false);
 
     const origin = "DIU";
 
@@ -122,17 +174,22 @@ function StudentDashboard({ user, onLogout }) {
             return first.localeCompare(second);
         });
 
-    async function loadBuses(showLoading) {
-        try {
-            if (showLoading) {
-                setLoading(true);
+    function requestBuses() {
+        const tracker = busesRequestRef.current;
+
+        if (tracker.inFlight) {
+            return Promise.resolve();
+        }
+
+        tracker.inFlight = true;
+
+        return getStudentBusInformation().then(function (result) {
+            if (!tracker.mounted) {
+                return;
             }
 
-            setError("");
-
-            const result = await getStudentBusInformation();
-
             setBuses(result);
+            setError("");
 
             setSelectedBus(function (currentBus) {
                 if (!currentBus) {
@@ -143,58 +200,92 @@ function StudentDashboard({ user, onLogout }) {
                     return bus._id === currentBus._id;
                 }) || null;
             });
+        }).catch(function (requestError) {
+            if (tracker.mounted) {
+                setError(
+                    requestError.message || "Unable to load bus information."
+                );
+            }
+        }).finally(function () {
+            tracker.inFlight = false;
 
-            setVerifiedBus(function (currentBus) {
-                if (!currentBus) {
-                    return null;
-                }
-
-                return result.find(function (bus) {
-                    return bus._id === currentBus._id;
-                }) || currentBus;
-            });
-        } catch (requestError) {
-            setError(
-                requestError.message || "Unable to load bus information."
-            );
-        } finally {
-            if (showLoading) {
+            if (tracker.mounted) {
                 setLoading(false);
             }
-        }
+        });
     }
 
-    async function loadSchedules() {
-        try {
-            setScheduleLoading(true);
-            setScheduleError("");
+    function loadTodayTrips(replaceCurrent = false) {
+        const tracker = tripsRequestRef.current;
 
-            const result = await apiRequest("/schedules");
-
-            setSchedules(result.schedules || []);
-        } catch (requestError) {
-            setScheduleError(
-                requestError.message || "Unable to load transport schedules."
-            );
-        } finally {
-            setScheduleLoading(false);
+        if (!tracker.mounted || (tracker.inFlight && !replaceCurrent)) {
+            return Promise.resolve();
         }
+
+        tracker.inFlight = true;
+        tracker.id += 1;
+        const requestId = tracker.id;
+        const requestedAt = Date.now();
+
+        return getStudentTodayTrips().then(function (result) {
+            if (tracker.mounted && requestId === tracker.id) {
+                setTripData({
+                    trips: Array.isArray(result.trips) ? result.trips : [],
+                    requestedAt
+                });
+                setLocationClock(Date.now());
+                setTripsError("");
+            }
+        }).catch(function (requestError) {
+            if (tracker.mounted && requestId === tracker.id) {
+                setTripsError(
+                    requestError.message || "Unable to load today's trips."
+                );
+            }
+        }).finally(function () {
+            if (requestId === tracker.id) {
+                tracker.inFlight = false;
+
+                if (tracker.mounted) {
+                    setTripsLoading(false);
+                }
+            }
+        });
+    }
+
+    function retryTodayTrips() {
+        setTripsLoading(true);
+        loadTodayTrips();
+    }
+
+    function retryFindYourBus() {
+        if (error) {
+            requestBuses();
+        }
+
+        retryTodayTrips();
     }
 
     useEffect(function () {
-        loadBuses(true);
+        const tracker = tripsRequestRef.current;
+        const busesTracker = busesRequestRef.current;
+        tracker.mounted = true;
+        busesTracker.mounted = true;
+
+        requestBuses();
+        loadTodayTrips();
 
         const interval = setInterval(function () {
-            loadBuses(false);
+            setLocationClock(Date.now());
+            requestBuses();
+            loadTodayTrips();
         }, 10000);
 
         return function () {
+            tracker.mounted = false;
+            busesTracker.mounted = false;
             clearInterval(interval);
         };
-    }, []);
-
-    useEffect(function () {
-        loadSchedules();
     }, []);
 
     function matchesDestination(bus) {
@@ -214,7 +305,54 @@ function StudentDashboard({ user, onLogout }) {
         });
     }
 
-    const routeBuses = buses.filter(matchesDestination);
+    function getBusTrip(busId) {
+        const busTrips = todayTrips.filter(function (trip) {
+            return trip.bus?.id && String(trip.bus.id) === String(busId);
+        });
+
+        return (
+            busTrips.find(function (trip) { return trip.status === "in_progress"; }) ||
+            busTrips.find(function (trip) { return trip.status === "boarding"; }) ||
+            busTrips.find(function (trip) { return trip.status === "scheduled"; }) ||
+            null
+        );
+    }
+
+    function withTripData(bus) {
+        const trip = getBusTrip(bus._id);
+        const live = getValidLiveLocation(trip);
+        const lastKnownLocation = trip?.lastKnownLocation || null;
+
+        return {
+            ...bus,
+            todayTrip: trip,
+            lastKnownLocation,
+            studentOccupancy: trip ? trip.occupancy?.studentOccupancy ?? 0 : null,
+            currentLocation: live
+                ? bus.currentLocation
+                : lastKnownLocation
+                    ? "Live location unavailable (last GPS update over 5 minutes ago)"
+                    : "Live location unavailable",
+            mapLocation: live
+                ? { ...live, isLocationSharing: true }
+                : NO_LIVE_LOCATION
+        };
+    }
+
+    const hasTripData = tripData.requestedAt > 0;
+    const tripsPending = !hasTripData && tripsLoading;
+    const tripsUnavailable = !hasTripData && !tripsLoading;
+    const tripsOutdated = hasTripData && Boolean(tripsError);
+    const busesUnavailable = Boolean(error) && buses.length === 0;
+    const busesOutdated = Boolean(error) && buses.length > 0;
+    const noTripLabel = tripsPending
+        ? "Loading trip..."
+        : tripsUnavailable
+            ? "Trip data unavailable"
+            : "No trip today";
+
+    const tripBuses = buses.map(withTripData);
+    const routeBuses = tripBuses.filter(matchesDestination);
 
     const filteredBuses = routeBuses.filter(function (bus) {
         const text = search.trim().toLowerCase();
@@ -230,35 +368,28 @@ function StudentDashboard({ user, onLogout }) {
         );
     });
 
-    const filteredSchedules = schedules.filter(function (schedule) {
-        const matchesDirection =
-            scheduleDirectionFilter === "all" ||
-            schedule.direction === scheduleDirectionFilter;
-
-        const matchesDay =
-            scheduleDayFilter === "all" ||
-            schedule.dayType === scheduleDayFilter;
-
+    const filteredTodayTrips = todayTrips.filter(function (trip) {
         return (
-            schedule.isActive !== false &&
-            matchesDirection &&
-            matchesDay
+            scheduleDirectionFilter === "all" ||
+            trip.direction === scheduleDirectionFilter
         );
     });
 
-    useEffect(function () {
-        if (!selectedBus) {
-            return;
-        }
+    if (
+        checkedFilters.destination !== destination ||
+        checkedFilters.search !== search ||
+        checkedFilters.buses !== buses
+    ) {
+        setCheckedFilters({ destination, search, buses });
 
-        const stillVisible = filteredBuses.some(function (bus) {
+        const stillVisible = selectedBus && filteredBuses.some(function (bus) {
             return bus._id === selectedBus._id;
         });
 
-        if (!stillVisible) {
+        if (selectedBus && !stillVisible) {
             setSelectedBus(null);
         }
-    }, [destination, search, buses]);
+    }
 
     function getStudentCapacity(bus) {
         const total = Number(bus.totalSeats || 0);
@@ -268,6 +399,10 @@ function StudentDashboard({ user, onLogout }) {
     }
 
     function getAvailableSeats(bus) {
+        if (bus.studentOccupancy === null || bus.studentOccupancy === undefined) {
+            return null;
+        }
+
         return Math.max(
             0,
             getStudentCapacity(bus) -
@@ -290,12 +425,9 @@ function StudentDashboard({ user, onLogout }) {
         );
     }
 
-    async function refreshBuses() {
-        await loadBuses(true);
-    }
-
-    async function refreshSchedules() {
-        await loadSchedules();
+    function refreshBuses() {
+        setLoading(true);
+        requestBuses();
     }
 
     function clearFilters() {
@@ -309,6 +441,10 @@ function StudentDashboard({ user, onLogout }) {
     }
 
     function getGpsStatus(bus) {
+        if (bus.lastKnownLocation) {
+            return "Not live (last update over 5 minutes ago)";
+        }
+
         return bus.mapLocation?.status || "Unknown";
     }
 
@@ -327,7 +463,7 @@ function StudentDashboard({ user, onLogout }) {
     }
 
     function getGpsCoordinates(bus) {
-        const location = bus.mapLocation;
+        const location = bus.lastKnownLocation || bus.mapLocation;
 
         if (
             location?.latitude == null ||
@@ -336,11 +472,11 @@ function StudentDashboard({ user, onLogout }) {
             return "Not available";
         }
 
-        return `${location.latitude}, ${location.longitude}`;
+        return `${location.latitude}, ${location.longitude}${bus.lastKnownLocation ? " (last known, not live)" : ""}`;
     }
 
     function getLastGpsUpdate(bus) {
-        const updatedAt = bus.mapLocation?.updatedAt;
+        const updatedAt = (bus.lastKnownLocation || bus.mapLocation)?.updatedAt;
 
         if (!updatedAt) {
             return "Not available";
@@ -385,10 +521,31 @@ function StudentDashboard({ user, onLogout }) {
         return "Not specified";
     }
 
+    function getBoardingAvailability(trip) {
+        if (trip.status === "boarding") {
+            const seats = trip.occupancy?.availableStudentSeats;
+
+            if (seats === 0) {
+                return "Bus full";
+            }
+
+            return typeof seats === "number"
+                ? `Open, ${seats} ${seats === 1 ? "seat" : "seats"} available`
+                : "Open";
+        }
+
+        return trip.status === "scheduled" ? "Not open yet" : "Closed";
+    }
+
     const handleQrScan = useCallback(async function (decodedText) {
+        if (verifyingRef.current) {
+            return;
+        }
+
+        verifyingRef.current = true;
+
         const token = decodedText.trim();
 
-        setScannedToken(token);
         setIsScannerOpen(false);
         setVerifiedBus(null);
         setIsVerifying(true);
@@ -399,36 +556,40 @@ function StudentDashboard({ user, onLogout }) {
                 "/buses/student/verify-qr",
                 {
                     method: "POST",
+                    signal: AbortSignal.timeout(QR_VERIFY_TIMEOUT_MS),
                     body: JSON.stringify({
                         token: token
                     })
                 }
             );
 
-            setVerifiedBus(result.bus);
+            if (!result.success || !result.bus) {
+                throw new Error(
+                    result.message || "Unable to verify bus QR code."
+                );
+            }
 
-            setBuses(function (previousBuses) {
-                return previousBuses.map(function (bus) {
-                    if (bus._id === result.bus._id) {
-                        return {
-                            ...bus,
-                            ...result.bus
-                        };
-                    }
-
-                    return bus;
-                });
+            setVerifiedBus({
+                ...result.bus,
+                trip: result.trip || null,
+                occupancy: result.occupancy || null
             });
 
-            setSelectedBus(function (previousBus) {
-                if (previousBus?._id === result.bus._id) {
-                    return {
-                        ...previousBus,
-                        ...result.bus
-                    };
-                }
+            setTripData(function (previousData) {
+                return {
+                    ...previousData,
+                    trips: previousData.trips.map(function (trip) {
+                        if (!result.trip?.id || String(trip.id) !== String(result.trip.id)) {
+                            return trip;
+                        }
 
-                return previousBus;
+                        return {
+                            ...trip,
+                            hasBoarded: true,
+                            occupancy: { ...trip.occupancy, ...result.occupancy }
+                        };
+                    })
+                };
             });
 
             setScanMessage(
@@ -437,15 +598,22 @@ function StudentDashboard({ user, onLogout }) {
         } catch (requestError) {
             setVerifiedBus(null);
             setScanMessage(
-                requestError.message || "Unable to verify bus QR code."
+                requestError.name === "TimeoutError"
+                    ? "Verification took too long. Check your boarding status before scanning again."
+                    : requestError.message || "Unable to verify bus QR code."
             );
         } finally {
+            verifyingRef.current = false;
             setIsVerifying(false);
+            loadTodayTrips(true);
         }
     }, []);
 
     function openQrScanner() {
-        setScannedToken("");
+        if (verifyingRef.current) {
+            return;
+        }
+
         setScanMessage("");
         setVerifiedBus(null);
         setIsVerifying(false);
@@ -479,33 +647,64 @@ function StudentDashboard({ user, onLogout }) {
     }, [isScannerOpen]);
 
     const clock = getDhakaClock();
-    const todayDayType = clock.weekday === "Friday" ? "friday" : "regular";
     const firstName = user?.name?.split(" ")[0] || "Student";
-    const upcomingSchedules = schedules
-        .filter(function (schedule) {
-            const minutes = getScheduleMinutes(schedule.departureTime);
-            return (
-                schedule.isActive !== false &&
-                schedule.dayType === todayDayType &&
-                minutes !== null &&
-                minutes >= clock.minutes
-            );
-        })
-        .sort(function (first, second) {
-            return getScheduleMinutes(first.departureTime) - getScheduleMinutes(second.departureTime);
-        });
-    const nextSchedule = upcomingSchedules[0];
-    const liveBuses = buses.filter(function (bus) {
-        return bus.mapLocation?.isLocationSharing === true;
+    const activeTrips = todayTrips.filter(function (trip) {
+        return LIVE_TRIP_STATUSES.includes(trip.status);
     });
-    const openStudentSeats = buses.reduce(function (total, bus) {
-        return total + getAvailableSeats(bus);
-    }, 0);
+    const liveTrips = activeTrips.filter(function (trip) {
+        return getValidLiveLocation(trip) !== null;
+    });
+    const staleLocationTrip = activeTrips.find(function (trip) {
+        return Boolean(trip.lastKnownLocation);
+    });
+    const nextTrip = todayTrips.find(function (trip) {
+        if (trip.status === "boarding") {
+            return true;
+        }
 
-    function findScheduleBus(schedule) {
-        const busId = schedule.bus?._id || schedule.bus;
+        const [hours, minutes] = String(trip.departureTime).split(":").map(Number);
+
+        return trip.status === "scheduled" && hours * 60 + minutes >= clock.minutes;
+    });
+    const scannedTrip = verifiedBus?.trip
+        ? todayTrips.find(function (trip) {
+            return String(trip.id) === String(verifiedBus.trip.id);
+        })
+        : null;
+    const boardedTrips = activeTrips.filter(function (trip) {
+        return trip.hasBoarded === true;
+    });
+    const myActiveTrip = boardedTrips.includes(scannedTrip)
+        ? scannedTrip
+        : boardedTrips[0];
+    const scannedOccupancy = scannedTrip?.occupancy || verifiedBus?.occupancy;
+    const isBoarded = Boolean(myActiveTrip || (verifiedBus?.trip && !scannedTrip));
+    const boardedBusNumber = myActiveTrip
+        ? myActiveTrip.bus?.busNumber
+        : verifiedBus?.busNumber;
+    const boardedStatus = myActiveTrip?.status || verifiedBus?.trip?.status;
+    const boardedCompletedTrips = todayTrips.filter(function (trip) {
+        return trip.status === "completed" && trip.hasBoarded === true;
+    });
+    const completedTripCount = todayTrips.filter(function (trip) {
+        return trip.status === "completed";
+    }).length;
+    const orderedTrips = TRIP_STATUS_ORDER.flatMap(function (status) {
+        return todayTrips.filter(function (trip) {
+            return trip.status === status;
+        });
+    });
+
+    const selectedRawBus = selectedBus
+        ? buses.find(function (bus) {
+            return String(bus._id) === String(selectedBus._id);
+        }) || selectedBus
+        : null;
+    const selectedView = selectedRawBus ? withTripData(selectedRawBus) : null;
+
+    function findListBus(busId) {
         return buses.find(function (bus) {
-            return String(bus._id) === String(busId);
+            return busId && String(bus._id) === String(busId);
         });
     }
 
@@ -546,7 +745,7 @@ function StudentDashboard({ user, onLogout }) {
                         }
                         actions={
                             <>
-                                <Button variant="primary" icon="qr" onClick={openQrScanner}>
+                                <Button variant="primary" icon="qr" onClick={openQrScanner} disabled={isVerifying}>
                                     Scan Bus QR Code
                                 </Button>
                                 <Button variant="inverse" icon="bus" onClick={() => navigateTo("buses")}>
@@ -648,30 +847,43 @@ function StudentDashboard({ user, onLogout }) {
 
                                 <p>
                                     <strong>Destination:</strong>{" "}
-                                    {verifiedBus.destination?.name ||
+                                    {scannedTrip?.destination?.name ||
+                                        (verifiedBus.trip?.direction === "to_diu"
+                                            ? "DIU"
+                                            : verifiedBus.destination?.name) ||
                                         "Not specified"}
                                 </p>
+
+                                {scannedTrip?.route && (
+                                    <p>
+                                        <strong>Route:</strong>{" "}
+                                        {scannedTrip.route.routeNumber} — {scannedTrip.route.routeName}
+                                    </p>
+                                )}
+
+                                {verifiedBus.trip && (
+                                    <p>
+                                        <strong>Trip:</strong>{" "}
+                                        {getScheduleDirection(verifiedBus.trip.direction)} ·{" "}
+                                        {formatScheduleTime(verifiedBus.trip.departureTime)}
+                                    </p>
+                                )}
 
                                 <p>
                                     <strong>Verification status:</strong>{" "}
                                     Verified
                                 </p>
 
-                                {verifiedBus.studentOccupancy !== undefined && (
+                                {scannedOccupancy && (
                                     <>
                                         <p>
                                             <strong>Current student occupancy:</strong>{" "}
-                                            {verifiedBus.studentOccupancy}
+                                            {scannedOccupancy.studentOccupancy} / {scannedOccupancy.studentCapacity}
                                         </p>
 
                                         <p>
                                             <strong>Available student seats:</strong>{" "}
-                                            {Math.max(
-                                                0,
-                                                verifiedBus.totalSeats -
-                                                verifiedBus.reservedSeats -
-                                                verifiedBus.studentOccupancy
-                                            )}
+                                            {scannedOccupancy.availableStudentSeats}
                                         </p>
                                     </>
                                 )}
@@ -685,24 +897,21 @@ function StudentDashboard({ user, onLogout }) {
                 <DashboardPageHeader
                     eyebrow="Student Dashboard"
                     title="Transport Schedules"
-                    description="Departure times and the buses assigned to each route."
+                    description="Today's departures and the buses assigned to them."
                 />
                 <section className="dashboard-buses">
                     <div className="dashboard-section-heading">
                         <div>
-                            <h2>Available Transport Schedules</h2>
-                            <p>
-                                View departure times and the buses assigned to
-                                each route.
-                            </p>
+                            <h2>Today's Departures</h2>
+                            <p>{formatHomeDate()}</p>
                         </div>
 
                         <button
                             type="button"
-                            onClick={refreshSchedules}
-                            disabled={scheduleLoading}
+                            onClick={retryTodayTrips}
+                            disabled={tripsLoading}
                         >
-                            {scheduleLoading ? "Loading..." : "Refresh schedules"}
+                            {tripsLoading ? "Loading..." : "Refresh departures"}
                         </button>
                     </div>
 
@@ -720,56 +929,43 @@ function StudentDashboard({ user, onLogout }) {
                                 <option value="from_diu">DIU to Home</option>
                             </select>
                         </label>
-
-                        <label>
-                            Day
-                            <select
-                                value={scheduleDayFilter}
-                                onChange={function (event) {
-                                    setScheduleDayFilter(event.target.value);
-                                }}
-                            >
-                                <option value="all">All days</option>
-                                <option value="regular">Regular days</option>
-                                <option value="friday">Friday</option>
-                            </select>
-                        </label>
                     </div>
 
-                    {scheduleLoading && (
+                    {tripsPending && (
                         <p className="dashboard-message">
-                            Loading transport schedules...
+                            Loading today's departures...
                         </p>
                     )}
 
-                    {!scheduleLoading && scheduleError && (
+                    {!tripsPending && tripsError && (
                         <div className="dashboard-error" role="alert">
-                            <p>{scheduleError}</p>
+                            <p>
+                                {hasTripData
+                                    ? `${tripsError} Showing the last update.`
+                                    : tripsError}
+                            </p>
                             <button
                                 type="button"
-                                onClick={refreshSchedules}
+                                onClick={retryTodayTrips}
                             >
                                 Try again
                             </button>
                         </div>
                     )}
 
-                    {!scheduleLoading &&
-                        !scheduleError &&
-                        filteredSchedules.length === 0 && (
+                    {hasTripData && filteredTodayTrips.length === 0 && (
                             <p className="dashboard-message">
-                                No schedules are available for the selected
-                                filters.
+                                {todayTrips.length === 0
+                                    ? "No departures are available today."
+                                    : "No departures today match the selected direction."}
                             </p>
                         )}
 
-                    {!scheduleLoading &&
-                        !scheduleError &&
-                        filteredSchedules.length > 0 && (
+                    {filteredTodayTrips.length > 0 && (
                             <div className="dashboard-bus-grid">
-                                {filteredSchedules.map(function (schedule) {
-                                    const route = schedule.route || {};
-                                    const bus = schedule.bus || {};
+                                {filteredTodayTrips.map(function (trip) {
+                                    const route = trip.route || {};
+                                    const bus = trip.bus || {};
                                     const routeDetails = Array.isArray(
                                         route.routeDetails
                                     )
@@ -779,7 +975,7 @@ function StudentDashboard({ user, onLogout }) {
                                     return (
                                         <article
                                             className="dashboard-bus-card"
-                                            key={schedule._id}
+                                            key={trip.id}
                                         >
                                             <div className="dashboard-bus-card-top">
                                                 <div>
@@ -792,9 +988,9 @@ function StudentDashboard({ user, onLogout }) {
                                                     </h3>
                                                 </div>
 
-                                                <span className="dashboard-status available">
-                                                    Active
-                                                </span>
+                                                <StatusBadge tone={TRIP_STATUS_TONES[trip.status] || "neutral"}>
+                                                    {TRIP_STATUS_LABELS[trip.status] || trip.status}
+                                                </StatusBadge>
                                             </div>
 
                                             <div className="dashboard-bus-details">
@@ -802,7 +998,7 @@ function StudentDashboard({ user, onLogout }) {
                                                     <strong>Direction</strong>
                                                     <span>
                                                         {getScheduleDirection(
-                                                            schedule.direction
+                                                            trip.direction
                                                         )}
                                                     </span>
                                                 </p>
@@ -811,17 +1007,15 @@ function StudentDashboard({ user, onLogout }) {
                                                     <strong>Departure</strong>
                                                     <span>
                                                         {formatScheduleTime(
-                                                            schedule.departureTime
+                                                            trip.departureTime
                                                         )}
                                                     </span>
                                                 </p>
 
                                                 <p>
-                                                    <strong>Day</strong>
+                                                    <strong>Boarding</strong>
                                                     <span>
-                                                        {schedule.dayType === "friday"
-                                                            ? "Friday"
-                                                            : "Regular days"}
+                                                        {getBoardingAvailability(trip)}
                                                     </span>
                                                 </p>
 
@@ -853,7 +1047,7 @@ function StudentDashboard({ user, onLogout }) {
                                                         {routeDetails.map(
                                                             function (point, index) {
                                                                 return (
-                                                                    <li key={`${schedule._id}-${index}`}>
+                                                                    <li key={`${trip.id}-${index}`}>
                                                                         {point}
                                                                     </li>
                                                                 );
@@ -876,45 +1070,71 @@ function StudentDashboard({ user, onLogout }) {
 
             <div hidden={activeSection !== "home"}>
                 <div className="stu-home">
+                    {boardedCompletedTrips.length > 0 && (
+                        <div className="stu-completions">
+                            {boardedCompletedTrips.map(function (trip) {
+                                return (
+                                    <DashboardFeedback key={trip.id} tone="success">
+                                        {trip.destination?.name
+                                            ? `Your bus trip to ${trip.destination.name} has been completed.`
+                                            : "Your bus trip has been completed."}
+                                    </DashboardFeedback>
+                                );
+                            })}
+                        </div>
+                    )}
+
                     <section className="stu-glance" aria-label="Transport at a glance">
                         <article className="stu-glance-card stu-glance-card--feature">
                             <span className="stu-glance-icon"><Icon name="calendar" size={20} /></span>
                             <span className="stu-glance-label">Next departure today</span>
                             <strong className="stu-glance-value">
-                                {scheduleLoading
+                                {tripsLoading && todayTrips.length === 0
                                     ? "Loading..."
-                                    : nextSchedule
-                                        ? formatScheduleTime(nextSchedule.departureTime)
-                                        : "None left"}
+                                    : nextTrip
+                                        ? formatScheduleTime(nextTrip.departureTime)
+                                        : tripsUnavailable
+                                            ? "Unavailable"
+                                            : "None"}
                             </strong>
                             <span className="stu-glance-note">
-                                {nextSchedule
-                                    ? `${nextSchedule.route?.routeNumber || "Route"} · ${getScheduleDirection(nextSchedule.direction)}`
-                                    : "Check the full timetable"}
+                                {nextTrip
+                                    ? `${nextTrip.route?.routeNumber || "Route"} · ${getScheduleDirection(nextTrip.direction)} · ${TRIP_STATUS_LABELS[nextTrip.status]}`
+                                    : tripsPending
+                                        ? "Checking today's departures"
+                                        : tripsUnavailable
+                                            ? "Today's departures could not be loaded."
+                                            : "No upcoming departures available today."}
                             </span>
                         </article>
                         <article className="stu-glance-card">
                             <span className="stu-glance-icon"><Icon name="bus" size={20} /></span>
-                            <span className="stu-glance-label">Buses in service</span>
-                            <strong className="stu-glance-value">{loading ? "…" : buses.length}</strong>
-                            <span className="stu-glance-note">Active DIU buses</span>
+                            <span className="stu-glance-label">Trips today</span>
+                            <strong className="stu-glance-value">{tripsLoading && todayTrips.length === 0 ? "…" : todayTrips.length}</strong>
+                            <span className="stu-glance-note">{completedTripCount} completed</span>
                         </article>
                         <article className="stu-glance-card">
                             <span className="stu-glance-icon"><Icon name="gps" size={20} /></span>
-                            <span className="stu-glance-label">Sharing live location</span>
-                            <strong className="stu-glance-value">{loading ? "…" : liveBuses.length}</strong>
-                            <span className="stu-glance-note">Buses visible on the map</span>
+                            <span className="stu-glance-label">Live now</span>
+                            <strong className="stu-glance-value">{tripsLoading && todayTrips.length === 0 ? "…" : liveTrips.length}</strong>
+                            <span className="stu-glance-note">Trips sharing live location</span>
                         </article>
                         <article className="stu-glance-card">
-                            <span className="stu-glance-icon"><Icon name="seat" size={20} /></span>
-                            <span className="stu-glance-label">Student seats open</span>
-                            <strong className="stu-glance-value">{loading ? "…" : openStudentSeats}</strong>
-                            <span className="stu-glance-note">Across all active buses</span>
+                            <span className="stu-glance-icon"><Icon name="check" size={20} /></span>
+                            <span className="stu-glance-label">Your boarding</span>
+                            <strong className="stu-glance-value">{isBoarded ? "Boarded" : "Not boarded"}</strong>
+                            <span className="stu-glance-note">
+                                {isBoarded
+                                    ? `Bus ${boardedBusNumber || ""} · ${TRIP_STATUS_LABELS[boardedStatus]}`.trim()
+                                    : "Scan the bus QR code when you board"}
+                            </span>
                         </article>
                     </section>
 
-                    {error && (
-                        <DashboardFeedback tone="error">{error}</DashboardFeedback>
+                    {tripsError && todayTrips.length > 0 && (
+                        <DashboardFeedback tone="error">
+                            {`Could not refresh today's trips: ${tripsError} Showing the last update.`}
+                        </DashboardFeedback>
                     )}
 
                     <div className="stu-home-grid">
@@ -922,59 +1142,70 @@ function StudentDashboard({ user, onLogout }) {
                             <section className="stu-panel" aria-labelledby="stu-upcoming-title">
                                 <div className="stu-panel-head">
                                     <div>
-                                        <h2 id="stu-upcoming-title">Upcoming departures today</h2>
-                                        <p>{clock.weekday} · {todayDayType === "friday" ? "Friday" : "Regular day"} timetable</p>
+                                        <h2 id="stu-upcoming-title">Today's trips</h2>
+                                        <p>{clock.weekday} · live trip status from the transport office</p>
                                     </div>
                                     <Button variant="ghost" size="sm" icon="arrowRight" iconPosition="end" onClick={() => navigateTo("schedules")}>
-                                        All schedules
+                                        Today's departures
                                     </Button>
                                 </div>
 
-                                {scheduleLoading && (
-                                    <DashboardState variant="loading" compact title="Loading schedules..." />
+                                {tripsLoading && todayTrips.length === 0 && (
+                                    <DashboardState variant="loading" compact title="Loading today's trips..." />
                                 )}
-                                {!scheduleLoading && scheduleError && (
-                                    <DashboardState variant="error" compact title="Schedules unavailable" message={scheduleError} />
+                                {!tripsLoading && tripsError && todayTrips.length === 0 && (
+                                    <DashboardState
+                                        variant="error"
+                                        compact
+                                        title="Today's trips unavailable"
+                                        message={tripsError}
+                                        action={<Button variant="secondary" icon="refresh" onClick={retryTodayTrips}>Try again</Button>}
+                                    />
                                 )}
-                                {!scheduleLoading && !scheduleError && upcomingSchedules.length === 0 && (
+                                {!tripsLoading && !tripsError && todayTrips.length === 0 && (
                                     <DashboardState
                                         variant="empty"
                                         compact
-                                        title="No more departures today"
-                                        message="See the full timetable for other days and directions."
-                                        action={
-                                            <Button variant="secondary" icon="calendar" onClick={() => navigateTo("schedules")}>
-                                                View Transport Schedules
-                                            </Button>
-                                        }
+                                        title="No trips today"
+                                        message="Trips appear here once today's trips are published."
                                     />
                                 )}
-                                {!scheduleLoading && !scheduleError && upcomingSchedules.length > 0 && (
+                                {orderedTrips.length > 0 && (
                                     <ol className="stu-departures">
-                                        {upcomingSchedules.slice(0, 4).map(function (schedule) {
-                                            const bus = findScheduleBus(schedule);
-                                            const busNumber = bus?.busNumber || schedule.bus?.busNumber;
+                                        {orderedTrips.map(function (trip) {
+                                            const isCompleted = trip.status === "completed";
+                                            const available = trip.occupancy?.availableStudentSeats;
                                             return (
-                                                <li key={schedule._id} className="stu-departure">
+                                                <li key={trip.id} className={`stu-departure${isCompleted ? " is-completed" : ""}`}>
                                                     <div className="stu-departure-time">
-                                                        <strong>{formatScheduleTime(schedule.departureTime)}</strong>
-                                                        <span>{getScheduleDirection(schedule.direction)}</span>
+                                                        <strong>{formatScheduleTime(trip.departureTime)}</strong>
+                                                        <span>{getScheduleDirection(trip.direction)}</span>
                                                     </div>
                                                     <div className="stu-departure-route">
                                                         <strong>
-                                                            {schedule.route?.routeNumber || "Route"} — {schedule.route?.routeName || "Unnamed route"}
+                                                            {trip.route?.routeNumber || "Route"} — {trip.route?.routeName || "Route details unavailable"}
                                                         </strong>
                                                         <span>
                                                             <Icon name="bus" size={14} />
-                                                            {busNumber ? `Bus ${busNumber}` : "Bus not assigned"}
-                                                            {schedule.bus?.busName ? ` · ${schedule.bus.busName}` : ""}
+                                                            {trip.bus?.busNumber ? `Bus ${trip.bus.busNumber}` : "Bus unavailable"}
+                                                            {trip.bus?.busName ? ` · ${trip.bus.busName}` : ""}
+                                                            {trip.destination?.name ? ` · To ${trip.destination.name}` : ""}
+                                                        </span>
+                                                        <span className="stu-trip-tags">
+                                                            <StatusBadge tone={TRIP_STATUS_TONES[trip.status] || "neutral"}>
+                                                                {TRIP_STATUS_LABELS[trip.status] || trip.status}
+                                                            </StatusBadge>
+                                                            {trip.hasBoarded && (
+                                                                <StatusBadge tone="success">You boarded</StatusBadge>
+                                                            )}
+                                                            {trip.lastKnownLocation && (
+                                                                <StatusBadge tone="neutral">Location not live</StatusBadge>
+                                                            )}
                                                         </span>
                                                     </div>
-                                                    {bus && (
-                                                        <span className={`stu-seats${getAvailableSeats(bus) === 0 ? " is-full" : ""}`}>
-                                                            {getAvailableSeats(bus) === 0
-                                                                ? "Bus full now"
-                                                                : `${getAvailableSeats(bus)} seats open now`}
+                                                    {!isCompleted && typeof available === "number" && (
+                                                        <span className={`stu-seats${available === 0 ? " is-full" : ""}`}>
+                                                            {available === 0 ? "Bus full" : `${available} seats open`}
                                                         </span>
                                                     )}
                                                 </li>
@@ -987,63 +1218,77 @@ function StudentDashboard({ user, onLogout }) {
                             <section className="stu-panel" aria-labelledby="stu-live-title">
                                 <div className="stu-panel-head">
                                     <div>
-                                        <h2 id="stu-live-title">Live buses</h2>
-                                        <p>Buses currently sharing their GPS location</p>
+                                        <h2 id="stu-live-title">Live trips</h2>
+                                        <p>Boarding or in-progress trips sharing their GPS location</p>
                                     </div>
                                     <Button variant="ghost" size="sm" icon="arrowRight" iconPosition="end" onClick={() => navigateTo("buses")}>
                                         Open live map
                                     </Button>
                                 </div>
 
-                                {loading && (
-                                    <DashboardState variant="loading" compact title="Loading bus information..." />
+                                {tripsLoading && todayTrips.length === 0 && (
+                                    <DashboardState variant="loading" compact title="Loading live trips..." />
                                 )}
-                                {!loading && !error && liveBuses.length === 0 && (
+                                {!(tripsLoading && todayTrips.length === 0) && liveTrips.length === 0 && (
                                     <DashboardState
                                         variant="empty"
                                         compact
-                                        title="No buses are sharing their location"
-                                        message="Live positions appear here as soon as a driver starts GPS sharing."
+                                        title="No live trips right now"
+                                        message={staleLocationTrip
+                                            ? `A trip is active, but its last GPS update (${new Date(staleLocationTrip.lastKnownLocation.updatedAt).toLocaleString()}) is more than 5 minutes old.`
+                                            : activeTrips.length > 0
+                                            ? "A trip is active, but its driver is not sharing GPS location at the moment."
+                                            : "Live positions appear here while a trip is boarding or in progress."}
                                     />
                                 )}
-                                {!loading && liveBuses.length > 0 && (
+                                {liveTrips.length > 0 && (
                                     <ul className="stu-live-list">
-                                        {liveBuses.slice(0, 4).map(function (bus) {
-                                            const occupancy = getOccupancyPercentage(bus);
+                                        {liveTrips.map(function (trip) {
+                                            const capacity = trip.occupancy?.studentCapacity;
+                                            const onBoard = trip.occupancy?.studentOccupancy ?? 0;
+                                            const occupancy = capacity > 0 ? Math.min(100, Math.round((onBoard / capacity) * 100)) : 0;
+                                            const listBus = findListBus(trip.bus?.id);
                                             return (
-                                                <li key={bus._id} className="stu-live">
+                                                <li key={trip.id} className="stu-live">
                                                     <div className="stu-live-head">
                                                         <span className="stu-live-dot" aria-hidden="true" />
                                                         <div className="stu-live-name">
-                                                            <strong>{bus.busNumber}</strong>
-                                                            <span>{bus.busName || "DIU Transport Bus"}</span>
+                                                            <strong>{trip.bus?.busNumber || "Bus"}</strong>
+                                                            <span>{trip.bus?.busName || "DIU Transport Bus"}</span>
                                                         </div>
-                                                        <StatusBadge tone={getGpsStatus(bus) === "on_route" ? "success" : "neutral"}>
-                                                            {formatLiveStatus(getGpsStatus(bus))}
+                                                        <StatusBadge tone={TRIP_STATUS_TONES[trip.status]}>
+                                                            {TRIP_STATUS_LABELS[trip.status]}
                                                         </StatusBadge>
                                                     </div>
                                                     <p className="stu-live-meta">
-                                                        {getGpsDirection(bus)} · Updated {getLastGpsUpdate(bus)}
+                                                        {getScheduleDirection(trip.direction)}
+                                                        {trip.destination?.name ? ` · To ${trip.destination.name}` : ""}
+                                                        {" · "}GPS {formatLiveStatus(trip.liveLocation.status)}
+                                                        {trip.liveLocation.updatedAt ? ` · Updated ${new Date(trip.liveLocation.updatedAt).toLocaleTimeString()}` : ""}
                                                     </p>
-                                                    <div className="stu-live-seats">
-                                                        <div
-                                                            className="stu-meter"
-                                                            role="img"
-                                                            aria-label={`${occupancy}% of student seats taken`}
-                                                        >
-                                                            <span style={{ width: `${occupancy}%` }} />
+                                                    {typeof capacity === "number" && (
+                                                        <div className="stu-live-seats">
+                                                            <div
+                                                                className="stu-meter"
+                                                                role="img"
+                                                                aria-label={`${occupancy}% of student seats taken`}
+                                                            >
+                                                                <span style={{ width: `${occupancy}%` }} />
+                                                            </div>
+                                                            <span>{trip.occupancy.availableStudentSeats} of {capacity} seats open</span>
                                                         </div>
-                                                        <span>{getAvailableSeats(bus)} of {getStudentCapacity(bus)} seats open</span>
-                                                    </div>
-                                                    <Button
-                                                        variant="secondary"
-                                                        size="sm"
-                                                        icon="pin"
-                                                        onClick={() => trackBus(bus)}
-                                                        aria-label={`Track bus ${bus.busNumber} on the live map`}
-                                                    >
-                                                        Track on map
-                                                    </Button>
+                                                    )}
+                                                    {listBus && (
+                                                        <Button
+                                                            variant="secondary"
+                                                            size="sm"
+                                                            icon="pin"
+                                                            onClick={() => trackBus(listBus)}
+                                                            aria-label={`Track bus ${trip.bus?.busNumber || ""} on the live map`}
+                                                        >
+                                                            Track on map
+                                                        </Button>
+                                                    )}
                                                 </li>
                                             );
                                         })}
@@ -1056,7 +1301,7 @@ function StudentDashboard({ user, onLogout }) {
                             <section className="stu-panel" aria-labelledby="stu-actions-title">
                                 <h2 id="stu-actions-title" className="stu-panel-title">Quick actions</h2>
                                 <div className="stu-actions">
-                                    <button type="button" className="stu-action stu-action--primary" onClick={openQrScanner}>
+                                    <button type="button" className="stu-action stu-action--primary" onClick={openQrScanner} disabled={isVerifying}>
                                         <span className="stu-action-icon"><Icon name="qr" size={22} /></span>
                                         <span className="stu-action-text">
                                             <strong>Scan Bus QR Code</strong>
@@ -1168,7 +1413,7 @@ function StudentDashboard({ user, onLogout }) {
                     </p>
                 )}
 
-                {!loading && error && (
+                {!loading && busesUnavailable && (
                     <div className="dashboard-error" role="alert">
                         <p>{error}</p>
                         <button type="button" onClick={refreshBuses}>
@@ -1177,7 +1422,53 @@ function StudentDashboard({ user, onLogout }) {
                     </div>
                 )}
 
-                {!loading && !error && filteredBuses.length > 0 && (
+                {(tripsOutdated || busesOutdated) && (
+                    <div className="dashboard-error stu-refresh-warning" role="alert">
+                        <p>
+                            {tripsOutdated && busesOutdated
+                                ? "Today's trips and the bus list could not be refreshed."
+                                : tripsOutdated
+                                    ? "Today's trips could not be refreshed."
+                                    : "The bus list could not be refreshed."}{" "}
+                            The information below may be outdated.
+                            {tripsOutdated && (
+                                <>
+                                    {" "}Trips last updated:{" "}
+                                    {new Date(tripData.requestedAt).toLocaleString()}.
+                                    Live bus locations are removed when they are
+                                    more than 5 minutes old.
+                                </>
+                            )}
+                        </p>
+                        <button type="button" onClick={retryFindYourBus} disabled={tripsLoading}>
+                            {tripsLoading ? "Retrying..." : "Try again"}
+                        </button>
+                    </div>
+                )}
+
+                {tripsUnavailable && (
+                    <div className="dashboard-error" role="alert">
+                        <p>Today's trips could not be loaded. {tripsError}</p>
+                        <button type="button" onClick={retryFindYourBus}>
+                            Try again
+                        </button>
+                    </div>
+                )}
+
+                {!loading && tripsPending && (
+                    <p className="dashboard-message">
+                        Loading today's trips...
+                    </p>
+                )}
+
+                {hasTripData && !tripsError && todayTrips.length === 0 && (
+                    <p className="dashboard-message">
+                        There are no trips today yet, so seat counts and live
+                        locations are not available.
+                    </p>
+                )}
+
+                {!loading && !busesUnavailable && hasTripData && filteredBuses.length > 0 && (
                     <section className="dashboard-map-section">
                         <GoogleParkingMap
                             buses={filteredBuses}
@@ -1187,7 +1478,7 @@ function StudentDashboard({ user, onLogout }) {
                     </section>
                 )}
 
-                {!loading && !error && destination &&
+                {!loading && !busesUnavailable && destination &&
                     filteredBuses.length === 0 && (
                         <p className="dashboard-message">
                             No buses were found for {destination}. Check the
@@ -1195,14 +1486,14 @@ function StudentDashboard({ user, onLogout }) {
                         </p>
                     )}
 
-                {selectedBus && (
+                {selectedView && (
                     <section className="dashboard-buses">
                         <div className="dashboard-section-heading">
                             <div>
-                                <h2>Selected Bus: {selectedBus.busNumber}</h2>
+                                <h2>Selected Bus: {selectedView.busNumber}</h2>
                                 <p>
-                                    {selectedBus.busName || "DIU Bus"} —{" "}
-                                    {selectedBus.route || "Route not specified"}
+                                    {selectedView.busName || "DIU Bus"} —{" "}
+                                    {selectedView.route || "Route not specified"}
                                 </p>
                             </div>
 
@@ -1219,51 +1510,61 @@ function StudentDashboard({ user, onLogout }) {
                         <div className="dashboard-bus-extra">
                             <p>
                                 <strong>Current location:</strong>{" "}
-                                {selectedBus.currentLocation ||
+                                {selectedView.currentLocation ||
                                     "Location not updated"}
                             </p>
 
                             <p>
                                 <strong>GPS status:</strong>{" "}
-                                {getGpsStatus(selectedBus)}
+                                {getGpsStatus(selectedView)}
                             </p>
 
                             <p>
                                 <strong>Location sharing:</strong>{" "}
-                                {selectedBus.mapLocation?.isLocationSharing
+                                {selectedView.mapLocation?.isLocationSharing
                                     ? "Active"
-                                    : "Inactive"}
+                                    : selectedView.lastKnownLocation
+                                        ? "No recent update"
+                                        : "Inactive"}
                             </p>
 
                             <p>
                                 <strong>Direction:</strong>{" "}
-                                {getGpsDirection(selectedBus)}
+                                {getGpsDirection(selectedView)}
                             </p>
 
                             <p>
                                 <strong>GPS coordinates:</strong>{" "}
-                                {getGpsCoordinates(selectedBus)}
+                                {getGpsCoordinates(selectedView)}
                             </p>
 
                             <p>
                                 <strong>Last GPS update:</strong>{" "}
-                                {getLastGpsUpdate(selectedBus)}
+                                {getLastGpsUpdate(selectedView)}
                             </p>
 
                             <p>
                                 <strong>Departure:</strong>{" "}
-                                {selectedBus.departureTime || "Not specified"}
+                                {selectedView.departureTime || "Not specified"}
+                            </p>
+
+                            <p>
+                                <strong>Today's trip:</strong>{" "}
+                                {selectedView.todayTrip
+                                    ? `${TRIP_STATUS_LABELS[selectedView.todayTrip.status]} · ${formatScheduleTime(selectedView.todayTrip.departureTime)}`
+                                    : hasTripData ? "No upcoming or active trip today" : noTripLabel}
                             </p>
 
                             <p>
                                 <strong>Student occupancy:</strong>{" "}
-                                {Number(selectedBus.studentOccupancy || 0)} /{" "}
-                                {getStudentCapacity(selectedBus)}
+                                {selectedView.studentOccupancy === null
+                                    ? `Not available (${noTripLabel.toLowerCase()})`
+                                    : `${selectedView.studentOccupancy} / ${getStudentCapacity(selectedView)}`}
                             </p>
 
                             <p>
                                 <strong>Available student seats:</strong>{" "}
-                                {getAvailableSeats(selectedBus)}
+                                {getAvailableSeats(selectedView) ?? `Not available (${noTripLabel.toLowerCase()})`}
                             </p>
                         </div>
                     </section>
@@ -1299,7 +1600,7 @@ function StudentDashboard({ user, onLogout }) {
                         }}
                     />
 
-                    {!loading && !error && filteredBuses.length === 0 && (
+                    {!loading && !busesUnavailable && filteredBuses.length === 0 && (
                         <p className="dashboard-message">
                             {buses.length === 0
                                 ? "No active buses are available yet."
@@ -1309,7 +1610,7 @@ function StudentDashboard({ user, onLogout }) {
                         </p>
                     )}
 
-                    {!loading && !error && filteredBuses.length > 0 && (
+                    {!loading && !busesUnavailable && filteredBuses.length > 0 && (
                         <div className="dashboard-bus-grid">
                             {filteredBuses.map(function (bus) {
                                 const capacity = getStudentCapacity(bus);
@@ -1335,14 +1636,18 @@ function StudentDashboard({ user, onLogout }) {
 
                                             <span
                                                 className={
-                                                    available > 0
-                                                        ? "dashboard-status available"
-                                                        : "dashboard-status full"
+                                                    available === null
+                                                        ? "dashboard-status"
+                                                        : available > 0
+                                                            ? "dashboard-status available"
+                                                            : "dashboard-status full"
                                                 }
                                             >
-                                                {available > 0
-                                                    ? "Available"
-                                                    : "Full"}
+                                                {available === null
+                                                    ? noTripLabel
+                                                    : available > 0
+                                                        ? "Available"
+                                                        : "Full"}
                                             </span>
                                         </div>
 
@@ -1363,6 +1668,15 @@ function StudentDashboard({ user, onLogout }) {
                                             </p>
 
                                             <p>
+                                                <strong>Today's trip</strong>
+                                                <span>
+                                                    {bus.todayTrip
+                                                        ? `${TRIP_STATUS_LABELS[bus.todayTrip.status]} · ${formatScheduleTime(bus.todayTrip.departureTime)}`
+                                                        : hasTripData ? "None upcoming" : noTripLabel}
+                                                </span>
+                                            </p>
+
+                                            <p>
                                                 <strong>Current location</strong>
                                                 <span>
                                                     {bus.currentLocation ||
@@ -1379,6 +1693,17 @@ function StudentDashboard({ user, onLogout }) {
                                             </p>
                                         </div>
 
+                                        {available === null ? (
+                                            <div className="dashboard-seat-section">
+                                                <p>
+                                                    {tripsPending
+                                                        ? "Loading today's seat counts..."
+                                                        : tripsUnavailable
+                                                        ? "Today's trip data could not be loaded, so seat counts are not available."
+                                                        : "No upcoming or active trip for this bus today, so seat counts are not available."}
+                                                </p>
+                                            </div>
+                                        ) : (
                                         <div className="dashboard-seat-section">
                                             <div className="dashboard-seat-heading">
                                                 <strong>Student occupancy</strong>
@@ -1411,6 +1736,7 @@ function StudentDashboard({ user, onLogout }) {
                                                 {available === 1 ? "" : "s"} available
                                             </p>
                                         </div>
+                                        )}
 
                                         <button
                                             className="dashboard-view-button"

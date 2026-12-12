@@ -1,7 +1,20 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../services/api.js";
+import Button from "../common/Button.jsx";
+import DashboardFeedback from "../common/DashboardFeedback.jsx";
+import StatusBadge from "../common/StatusBadge.jsx";
 import { useConfirm } from "../common/useConfirm.js";
+import {
+    DIRECTIONS,
+    DIRECTION_LABELS,
+    buildStopRequest,
+    createDraftFromRoute,
+    createEmptyDraft,
+    isSameDraft,
+    validateDraft
+} from "../../utils/routeStops.js";
+import RouteStopEditor from "./RouteStopEditor.jsx";
 
 function createEmptyRouteForm() {
     return {
@@ -9,6 +22,12 @@ function createEmptyRouteForm() {
         routeName: "",
         routeDetails: ""
     };
+}
+
+function joinRouteDetails(route) {
+    return Array.isArray(route.routeDetails)
+        ? route.routeDetails.join(", ")
+        : "";
 }
 
 function createEmptyScheduleForm() {
@@ -33,37 +52,85 @@ function RouteScheduleManagement({ buses }) {
     const [editingRouteId, setEditingRouteId] = useState(null);
     const [editingScheduleId, setEditingScheduleId] = useState(null);
 
+    // Structured stops. null means the route has none (a legacy route).
+    const [stopDraft, setStopDraft] = useState(null);
+    const [savedStopDraft, setSavedStopDraft] = useState(null);
+    const [savedRouteDetails, setSavedRouteDetails] = useState("");
+    const [showStopProblems, setShowStopProblems] = useState(false);
+    // { message }: a new object each time, so a repeated error is focused again.
+    const [stopSaveError, setStopSaveError] = useState(null);
+    const [openingRouteId, setOpeningRouteId] = useState(null);
+    const routePanelRef = useRef(null);
+    const stopSaveErrorRef = useRef(null);
+
+    const stopsChanged = !isSameDraft(stopDraft, savedStopDraft);
+
     const [loading, setLoading] = useState(true);
     const [savingRoute, setSavingRoute] = useState(false);
     const [savingSchedule, setSavingSchedule] = useState(false);
 
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
+    const dataRequestRef = useRef(0);
+
+    function requestRouteScheduleData() {
+        dataRequestRef.current += 1;
+        const requestId = dataRequestRef.current;
+
+        return Promise.all([
+            apiRequest("/routes"),
+            apiRequest("/schedules")
+        ]).then(function (results) {
+            if (requestId === dataRequestRef.current) {
+                setRoutes(results[0].routes || []);
+                setSchedules(results[1].schedules || []);
+            }
+        }).catch(function (requestError) {
+            if (requestId === dataRequestRef.current) {
+                setError(
+                    requestError.message || "Failed to load routes and schedules"
+                );
+            }
+        }).finally(function () {
+            if (requestId === dataRequestRef.current) {
+                setLoading(false);
+            }
+        });
+    }
 
     async function loadRouteScheduleData() {
         setLoading(true);
         setError("");
 
-        try {
-            const results = await Promise.all([
-                apiRequest("/routes"),
-                apiRequest("/schedules")
-            ]);
-
-            setRoutes(results[0].routes || []);
-            setSchedules(results[1].schedules || []);
-        } catch (requestError) {
-            setError(
-                requestError.message || "Failed to load routes and schedules"
-            );
-        } finally {
-            setLoading(false);
-        }
+        await requestRouteScheduleData();
     }
 
     useEffect(function () {
-        loadRouteScheduleData();
+        requestRouteScheduleData();
     }, []);
+
+    // Warn before the browser closes or reloads the page with unsaved stops.
+    useEffect(function () {
+        if (!stopsChanged) {
+            return undefined;
+        }
+
+        function handleBeforeUnload(event) {
+            event.preventDefault();
+        }
+
+        window.addEventListener("beforeunload", handleBeforeUnload);
+
+        return function () {
+            window.removeEventListener("beforeunload", handleBeforeUnload);
+        };
+    }, [stopsChanged]);
+
+    useEffect(function () {
+        if (stopSaveError) {
+            stopSaveErrorRef.current?.focus();
+        }
+    }, [stopSaveError]);
 
     function handleRouteFormChange(event) {
         const { name, value } = event.target;
@@ -90,6 +157,47 @@ function RouteScheduleManagement({ buses }) {
     function resetRouteForm() {
         setRouteForm(createEmptyRouteForm());
         setEditingRouteId(null);
+        setSavedRouteDetails("");
+        loadStopDraft(null);
+    }
+
+    function loadStopDraft(draft) {
+        setStopDraft(draft);
+        setSavedStopDraft(draft);
+        setShowStopProblems(false);
+        setStopSaveError(null);
+    }
+
+    function changeStopDraft(draft) {
+        setStopDraft(draft);
+        setStopSaveError(null);
+    }
+
+    // Resolves true when there is nothing to lose or the admin agrees to lose it.
+    async function confirmDiscardStops() {
+        if (!stopsChanged || isSameDraft(stopDraft, createEmptyDraft())) {
+            return true;
+        }
+
+        return confirm({
+            title: "Discard stop changes",
+            message: "The directional stops have unsaved changes. Discard them?",
+            confirmLabel: "Discard changes",
+            cancelLabel: "Keep editing",
+            tone: "danger"
+        });
+    }
+
+    async function handleCancelEditing() {
+        if (await confirmDiscardStops()) {
+            resetRouteForm();
+        }
+    }
+
+    async function handleResetStops() {
+        if (await confirmDiscardStops()) {
+            loadStopDraft(savedStopDraft);
+        }
     }
 
     function resetScheduleForm() {
@@ -115,9 +223,22 @@ function RouteScheduleManagement({ buses }) {
             return;
         }
 
-        setSavingRoute(true);
+        // Stops are sent only when they changed, so other edits cannot affect them.
+        const sendStops = stopDraft !== null && stopsChanged;
+
         setMessage("");
         setError("");
+        setStopSaveError(null);
+
+        if (sendStops && validateDraft(stopDraft).length > 0) {
+            setShowStopProblems(true);
+            setStopSaveError({
+                message: "Not saved. Correct the problems shown in Directional stops."
+            });
+            return;
+        }
+
+        setSavingRoute(true);
 
         try {
             const routeData = {
@@ -125,6 +246,15 @@ function RouteScheduleManagement({ buses }) {
                 routeName: routeForm.routeName.trim(),
                 routeDetails
             };
+
+            if (sendStops) {
+                Object.assign(routeData, buildStopRequest(stopDraft, savedStopDraft));
+
+                // Saving stops must not rewrite route points nobody edited.
+                if (editingRouteId && routeForm.routeDetails === savedRouteDetails) {
+                    delete routeData.routeDetails;
+                }
+            }
 
             const result = await apiRequest(
                 editingRouteId
@@ -141,27 +271,56 @@ function RouteScheduleManagement({ buses }) {
             );
 
             resetRouteForm();
+
+            if (sendStops) {
+                // The button is far below the success message when the editor is open.
+                routePanelRef.current?.scrollIntoView();
+            }
+
             await loadRouteScheduleData();
         } catch (requestError) {
-            setError(requestError.message || "Failed to save route");
+            const reason = requestError.message || "Failed to save route";
+
+            if (stopDraft) {
+                setStopSaveError({ message: reason });
+            } else {
+                setError(reason);
+            }
         } finally {
             setSavingRoute(false);
         }
     }
 
-    function handleEditRoute(route) {
-        setEditingRouteId(route._id);
-
-        setRouteForm({
-            routeNumber: route.routeNumber || "",
-            routeName: route.routeName || "",
-            routeDetails: Array.isArray(route.routeDetails)
-                ? route.routeDetails.join(", ")
-                : ""
-        });
+    async function handleEditRoute(listedRoute) {
+        if (!(await confirmDiscardStops())) {
+            return;
+        }
 
         setMessage("");
         setError("");
+        setOpeningRouteId(listedRoute._id);
+
+        try {
+            // The list may be old; editing must start from the stored stops.
+            const { route } = await apiRequest("/routes/" + listedRoute._id);
+
+            setEditingRouteId(route._id);
+
+            setRouteForm({
+                routeNumber: route.routeNumber || "",
+                routeName: route.routeName || "",
+                routeDetails: joinRouteDetails(route)
+            });
+
+            setSavedRouteDetails(joinRouteDetails(route));
+            loadStopDraft(createDraftFromRoute(route));
+        } catch (requestError) {
+            setError(requestError.message || "Failed to load route");
+        } finally {
+            setOpeningRouteId(null);
+            // Show the filled form, or the error above it.
+            routePanelRef.current?.scrollIntoView();
+        }
     }
 
     async function handleDeactivateRoute(route) {
@@ -302,6 +461,8 @@ function RouteScheduleManagement({ buses }) {
         return bus.isActive !== false;
     });
 
+    const routeFormBusy = savingRoute || openingRouteId !== null;
+
     if (loading) {
         return (
             <section className="panel">
@@ -312,7 +473,7 @@ function RouteScheduleManagement({ buses }) {
 
     return (
         <>
-            <section className="panel admin-form-panel">
+            <section className="panel admin-form-panel" ref={routePanelRef}>
                 <div className="section-heading">
                     <div>
                         <h2>Route Management</h2>
@@ -351,71 +512,119 @@ function RouteScheduleManagement({ buses }) {
                 )}
 
                 <form onSubmit={handleRouteSubmit}>
-                    <div className="admin-form-grid">
-                        <div className="admin-form-field">
-                            <label htmlFor="routeNumber">Route Number</label>
-                            <input
-                                id="routeNumber"
-                                name="routeNumber"
-                                value={routeForm.routeNumber}
-                                onChange={handleRouteFormChange}
-                                placeholder="Example: R1"
-                                required
-                            />
+                    <fieldset className="route-form-fieldset" disabled={routeFormBusy}>
+                        <div className="admin-form-grid">
+                            <div className="admin-form-field">
+                                <label htmlFor="routeNumber">Route Number</label>
+                                <input
+                                    id="routeNumber"
+                                    name="routeNumber"
+                                    value={routeForm.routeNumber}
+                                    onChange={handleRouteFormChange}
+                                    placeholder="Example: R1"
+                                    required
+                                />
+                            </div>
+
+                            <div className="admin-form-field">
+                                <label htmlFor="routeName">Route Name</label>
+                                <input
+                                    id="routeName"
+                                    name="routeName"
+                                    value={routeForm.routeName}
+                                    onChange={handleRouteFormChange}
+                                    placeholder="Example: Dhanmondi to DSC"
+                                    required
+                                />
+                            </div>
+
+                            <div className="admin-form-field">
+                                <label htmlFor="routeDetails">Route Points</label>
+                                <textarea
+                                    id="routeDetails"
+                                    name="routeDetails"
+                                    value={routeForm.routeDetails}
+                                    onChange={handleRouteFormChange}
+                                    placeholder="Dhanmondi, Shyamoli, Technical Mor, DSC"
+                                    rows="3"
+                                    required
+                                />
+                                <span>
+                                    Separate each pickup point with a comma.
+                                </span>
+                            </div>
                         </div>
 
-                        <div className="admin-form-field">
-                            <label htmlFor="routeName">Route Name</label>
-                            <input
-                                id="routeName"
-                                name="routeName"
-                                value={routeForm.routeName}
-                                onChange={handleRouteFormChange}
-                                placeholder="Example: Dhanmondi to DSC"
-                                required
-                            />
-                        </div>
+                        <section className="route-stops-panel" aria-labelledby="route-stops-title">
+                            <div className="route-stops-panel-header">
+                                <div>
+                                    <h3 id="route-stops-title">Directional stops</h3>
+                                    <p className="route-stops-help">
+                                        {stopDraft
+                                            ? "Saved together with the route. Route Points above are separate and are not changed by these stops."
+                                            : "Optional. No directional stops are set up for this route, so it uses only the Route Points above."}
+                                    </p>
+                                </div>
 
-                        <div className="admin-form-field">
-                            <label htmlFor="routeDetails">Route Points</label>
-                            <textarea
-                                id="routeDetails"
-                                name="routeDetails"
-                                value={routeForm.routeDetails}
-                                onChange={handleRouteFormChange}
-                                placeholder="Dhanmondi, Shyamoli, Technical Mor, DSC"
-                                rows="3"
-                                required
-                            />
-                            <span>
-                                Separate each pickup point with a comma.
-                            </span>
-                        </div>
-                    </div>
+                                {!stopDraft && (
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        icon="route"
+                                        onClick={function () {
+                                            changeStopDraft(createEmptyDraft());
+                                        }}
+                                    >
+                                        Configure directional stops
+                                    </Button>
+                                )}
 
-                    <div className="admin-form-actions">
-                        <button
-                            type="submit"
-                            className="admin-primary-button"
-                            disabled={savingRoute}
-                        >
-                            {savingRoute
-                                ? "Saving..."
-                                : editingRouteId
-                                    ? "Update Route"
-                                    : "Create Route"}
-                        </button>
+                                {stopDraft && stopsChanged && (
+                                    <Button variant="ghost" size="sm" onClick={handleResetStops}>
+                                        {savedStopDraft ? "Undo stop changes" : "Cancel stop setup"}
+                                    </Button>
+                                )}
+                            </div>
 
-                        {editingRouteId && (
-                            <button
-                                type="button"
-                                className="admin-edit-button"
-                                onClick={resetRouteForm}
-                            >
-                                Cancel Editing
-                            </button>
+                            {stopDraft && (
+                                <RouteStopEditor
+                                    draft={stopDraft}
+                                    onChange={changeStopDraft}
+                                    showProblems={showStopProblems}
+                                />
+                            )}
+                        </section>
+
+                        {stopSaveError && (
+                            <div className="route-stops-save-error" ref={stopSaveErrorRef} tabIndex={-1}>
+                                <DashboardFeedback tone="error">{stopSaveError.message}</DashboardFeedback>
+                            </div>
                         )}
-                    </div>
+
+                        <div className="admin-form-actions">
+                            <button
+                                type="submit"
+                                className="admin-primary-button"
+                                disabled={savingRoute}
+                            >
+                                {savingRoute
+                                    ? "Saving..."
+                                    : editingRouteId
+                                        ? "Update Route"
+                                        : "Create Route"}
+                            </button>
+
+                            {editingRouteId && (
+                                <button
+                                    type="button"
+                                    className="admin-edit-button"
+                                    onClick={handleCancelEditing}
+                                >
+                                    Cancel Editing
+                                </button>
+                            )}
+                        </div>
+                    </fieldset>
                 </form>
 
                 <div className="section-heading">
@@ -451,17 +660,32 @@ function RouteScheduleManagement({ buses }) {
                                                 {Array.isArray(route.routeDetails)
                                                     ? route.routeDetails.join(" → ")
                                                     : ""}
+                                                {route.directions && (
+                                                    <div className="route-stops-table-badge">
+                                                        <StatusBadge tone="success">
+                                                            Directional stops: {DIRECTIONS
+                                                                .filter(function (direction) {
+                                                                    return route.directions[direction];
+                                                                })
+                                                                .map(function (direction) {
+                                                                    return DIRECTION_LABELS[direction];
+                                                                })
+                                                                .join(", ")}
+                                                        </StatusBadge>
+                                                    </div>
+                                                )}
                                             </td>
                                             <td>
                                                 <div className="admin-row-actions">
                                                     <button
                                                         type="button"
                                                         className="admin-edit-button"
+                                                        disabled={routeFormBusy}
                                                         onClick={function () {
                                                             handleEditRoute(route);
                                                         }}
                                                     >
-                                                        Edit
+                                                        {openingRouteId === route._id ? "Loading..." : "Edit"}
                                                     </button>
 
                                                     <button

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../services/api.js";
 import RouteScheduleManagement from "../../components/dashboard/RouteScheduleManagement.jsx";
 import AdminRecordsReports from "../../components/dashboard/records/AdminRecordsReports.jsx";
@@ -147,22 +147,28 @@ function AdminDashboard({ user, onLogout }) {
 
     const [tripDate, setTripDate] = useState(getTodayInBangladesh);
     const [dailyTrips, setDailyTrips] = useState([]);
-    const [loadingTrips, setLoadingTrips] = useState(false);
+    const [loadingTrips, setLoadingTrips] = useState(true);
     const [generatingTrips, setGeneratingTrips] = useState(false);
     const [tripGenerationResult, setTripGenerationResult] = useState(null);
 
-    async function loadDashboardData() {
-        setLoading(true);
-        setError("");
+    const dashboardRequestRef = useRef(0);
+    const tripsRequestRef = useRef(0);
+    const selectedTripDateRef = useRef(tripDate);
 
-        try {
-            const results = await Promise.all([
-                apiRequest("/buses"),
-                apiRequest("/auth/drivers"),
-                apiRequest("/auth/faculty"),
-                apiRequest("/destinations"),
-                apiRequest("/admin/students")
-            ]);
+    function requestDashboardData() {
+        dashboardRequestRef.current += 1;
+        const requestId = dashboardRequestRef.current;
+
+        return Promise.all([
+            apiRequest("/buses"),
+            apiRequest("/auth/drivers"),
+            apiRequest("/auth/faculty"),
+            apiRequest("/destinations"),
+            apiRequest("/admin/students")
+        ]).then(function (results) {
+            if (requestId !== dashboardRequestRef.current) {
+                return;
+            }
 
             setBuses(results[0].buses || []);
             setDrivers(results[1].drivers || []);
@@ -182,13 +188,52 @@ function AdminDashboard({ user, onLogout }) {
             });
 
             setStudentEligibilityDrafts(drafts);
-        } catch (requestError) {
-            setError(
-                requestError.message || "Failed to load dashboard data"
-            );
-        } finally {
-            setLoading(false);
+        }).catch(function (requestError) {
+            if (requestId === dashboardRequestRef.current) {
+                setError(
+                    requestError.message || "Failed to load dashboard data"
+                );
+            }
+        }).finally(function () {
+            if (requestId === dashboardRequestRef.current) {
+                setLoading(false);
+            }
+        });
+    }
+
+    async function loadDashboardData() {
+        setLoading(true);
+        setError("");
+
+        await requestDashboardData();
+    }
+
+    function requestDailyTrips(date) {
+        tripsRequestRef.current += 1;
+        const requestId = tripsRequestRef.current;
+
+        if (!date) {
+            return Promise.resolve();
         }
+
+        return apiRequest(
+            "/trips?travelDate=" + encodeURIComponent(date)
+        ).then(function (result) {
+            if (requestId === tripsRequestRef.current) {
+                setDailyTrips(result.trips || []);
+            }
+        }).catch(function (requestError) {
+            if (requestId === tripsRequestRef.current) {
+                setError(
+                    requestError.message || "Failed to load daily trips"
+                );
+                setDailyTrips([]);
+            }
+        }).finally(function () {
+            if (requestId === tripsRequestRef.current) {
+                setLoadingTrips(false);
+            }
+        });
     }
 
     async function loadDailyTrips(date) {
@@ -199,19 +244,20 @@ function AdminDashboard({ user, onLogout }) {
         setLoadingTrips(true);
         setError("");
 
-        try {
-            const result = await apiRequest(
-                "/trips?travelDate=" + encodeURIComponent(date)
-            );
+        await requestDailyTrips(date);
+    }
 
-            setDailyTrips(result.trips || []);
-        } catch (requestError) {
-            setError(
-                requestError.message || "Failed to load daily trips"
-            );
-            setDailyTrips([]);
-        } finally {
-            setLoadingTrips(false);
+    function handleTripDateChange(event) {
+        const date = event.target.value;
+
+        selectedTripDateRef.current = date;
+        setTripDate(date);
+        setTripGenerationResult(null);
+        setDailyTrips([]);
+        setLoadingTrips(Boolean(date));
+
+        if (date) {
+            setError("");
         }
     }
 
@@ -235,13 +281,14 @@ function AdminDashboard({ user, onLogout }) {
                 })
             });
 
-            setTripGenerationResult(result);
-
             setMessage(
                 result.message || "Daily trips generated successfully."
             );
 
-            await loadDailyTrips(tripDate);
+            if (selectedTripDateRef.current === tripDate) {
+                setTripGenerationResult(result);
+                await loadDailyTrips(tripDate);
+            }
         } catch (requestError) {
             setError(
                 requestError.message || "Failed to generate daily trips"
@@ -252,12 +299,12 @@ function AdminDashboard({ user, onLogout }) {
     }
 
     useEffect(function () {
-        loadDashboardData();
+        requestDashboardData();
     }, []);
 
     useEffect(function () {
-        loadDailyTrips(tripDate);
-    }, []);
+        requestDailyTrips(tripDate);
+    }, [tripDate]);
 
     function handleStudentEligibilityChange(studentId, field, value) {
         setStudentEligibilityDrafts(function (previousDrafts) {
@@ -1093,11 +1140,7 @@ function AdminDashboard({ user, onLogout }) {
                                 id="tripDate"
                                 type="date"
                                 value={tripDate}
-                                onChange={function (event) {
-                                    setTripDate(event.target.value);
-                                    setTripGenerationResult(null);
-                                    setDailyTrips([]);
-                                }}
+                                onChange={handleTripDateChange}
                             />
                         </div>
                     </div>

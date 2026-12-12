@@ -25,7 +25,8 @@ const {
 } = require("../controllers/driverController");
 
 const {
-    getStudentBusInformation
+    getStudentBusInformation,
+    getStudentTodayTrips
 } = require("../controllers/studentController");
 
 function allowStudentOrFaculty(req, res, next) {
@@ -106,6 +107,13 @@ router.get(
     authMiddleware,
     allowStudentOrFaculty,
     getStudentBusInformation
+);
+
+router.get(
+    "/student/trips/today",
+    authMiddleware,
+    roleMiddleware("student"),
+    getStudentTodayTrips
 );
 
 router.post(

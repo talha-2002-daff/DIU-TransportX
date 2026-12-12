@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest } from "../../services/api.js";
+import { loginUser } from "../../services/authService.js";
 import "../../styles/auth.css";
 import "../../styles/register.css";
 
@@ -66,11 +67,21 @@ function Register({ onRegister, onNavigateToLogin }) {
                 })
             });
 
-            if (!result.success || !result.token || !result.user) {
+            if (!result.success || !result.user) {
                 throw new Error(result.message || "Registration failed.");
             }
 
-            onRegister(result.token, result.user);
+            let session;
+
+            try {
+                session = await loginUser(email.trim(), password);
+            } catch {
+                throw new Error(
+                    "Your account was created, but we could not sign you in. Please sign in with your email and password."
+                );
+            }
+
+            onRegister(session.user);
         } catch (error) {
             setError(error.message || "Unable to register. Please try again.");
         } finally {

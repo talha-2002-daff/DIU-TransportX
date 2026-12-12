@@ -9,7 +9,8 @@ const {
     createReservation,
     getMyReservations,
     getAvailableSeats,
-    cancelReservation
+    cancelReservation,
+    getFacultyTodayTrips
 } = require("../controllers/facultyReservationController");
 
 router.post(
@@ -24,6 +25,13 @@ router.get(
     authMiddleware,
     roleMiddleware("faculty"),
     getMyReservations
+);
+
+router.get(
+    "/trips/today",
+    authMiddleware,
+    roleMiddleware("faculty"),
+    getFacultyTodayTrips
 );
 
 router.get(

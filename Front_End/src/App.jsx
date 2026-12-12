@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./App.css";
 
 import LandingPage from "./pages/home/LandingPage.jsx";
@@ -18,45 +18,172 @@ import Button from "./components/common/Button.jsx";
 import { logoutUser } from "./services/authService.js";
 import { apiRequest } from "./services/api.js";
 
+const SESSION_REQUEST_TIMEOUT_MS = 10000;
+const SESSION_RETRY_DELAYS_MS = [1000, 3000];
+const SESSION_FOCUS_INTERVAL_MS = 2000;
+
+function normalizeUser(newUser) {
+    return {
+        ...newUser,
+        role: typeof newUser.role === "string"
+            ? newUser.role.trim().toLowerCase()
+            : newUser.role
+    };
+}
+
+function isValidUser(value) {
+    return (
+        value !== null &&
+        typeof value === "object" &&
+        Boolean(value.id) &&
+        typeof value.role === "string"
+    );
+}
+
 function App() {
     const [user, setUser] = useState(null);
     const [authPage, setAuthPage] = useState("home");
     const [loading, setLoading] = useState(true);
+    const sessionVersionRef = useRef(0);
 
     useEffect(function () {
-        async function checkSession() {
-            try {
-                const result = await apiRequest("/auth/me");
+        let active = true;
+        let checking = false;
+        let checkAgain = false;
+        let lastCheckedAt = 0;
 
-                if (result.success && result.user) {
-                    setUser(result.user);
+        function applyUser(sessionUser, shouldStore) {
+            const nextUser = normalizeUser(sessionUser);
+            const serializedUser = JSON.stringify(nextUser);
 
-                    localStorage.setItem(
-                        "user",
-                        JSON.stringify(result.user)
-                    );
-                } else {
-                    setUser(null);
-                    localStorage.removeItem("user");
+            if (shouldStore) {
+                localStorage.setItem("user", serializedUser);
+            }
+
+            setUser(function (previousUser) {
+                return JSON.stringify(previousUser) === serializedUser
+                    ? previousUser
+                    : nextUser;
+            });
+            setAuthPage("login");
+        }
+
+        async function verifySession(shouldStore) {
+            const version = sessionVersionRef.current;
+
+            function isOutdated() {
+                return !active || version !== sessionVersionRef.current;
+            }
+
+            for (let attempt = 0; attempt <= SESSION_RETRY_DELAYS_MS.length; attempt++) {
+                try {
+                    const result = await apiRequest("/auth/me", {
+                        cache: "no-store",
+                        signal: AbortSignal.timeout(SESSION_REQUEST_TIMEOUT_MS)
+                    });
+
+                    if (!isOutdated() && result.success && isValidUser(result.user)) {
+                        applyUser(result.user, shouldStore);
+                    }
+
+                    return;
+                } catch (error) {
+                    if (isOutdated()) {
+                        return;
+                    }
+
+                    if (error.status === 401) {
+                        if (shouldStore) {
+                            localStorage.removeItem("user");
+                        }
+
+                        setUser(null);
+                        return;
+                    }
+
+                    const isTemporary = !error.status || error.status >= 500;
+                    const retryDelay = SESSION_RETRY_DELAYS_MS[attempt];
+
+                    if (!isTemporary || retryDelay === undefined) {
+                        return;
+                    }
+
+                    await new Promise(function (resolve) {
+                        window.setTimeout(resolve, retryDelay);
+                    });
+
+                    if (isOutdated()) {
+                        return;
+                    }
                 }
-            } catch (error) {
-                setUser(null);
-                localStorage.removeItem("user");
-            } finally {
+            }
+        }
+
+        async function checkSession(startedByAnotherTab = false) {
+            if (checking) {
+                return;
+            }
+
+            checking = true;
+
+            // Storing the result of a check that another tab started would
+            // trigger that tab again, so the tabs could keep alerting each other.
+            let shouldStore = !startedByAnotherTab;
+
+            do {
+                checkAgain = false;
+                await verifySession(shouldStore);
+                shouldStore = false;
+            } while (active && checkAgain);
+
+            checking = false;
+            lastCheckedAt = Date.now();
+
+            if (active) {
                 setLoading(false);
             }
         }
 
+        function handleReturnToTab() {
+            if (
+                document.visibilityState === "visible" &&
+                Date.now() - lastCheckedAt >= SESSION_FOCUS_INTERVAL_MS
+            ) {
+                checkSession();
+            }
+        }
+
+        function handleStorage(event) {
+            if (event.key !== "user" && event.key !== null) {
+                return;
+            }
+
+            sessionVersionRef.current += 1;
+            checkAgain = true;
+            checkSession(true);
+        }
+
+        window.addEventListener("focus", handleReturnToTab);
+        document.addEventListener("visibilitychange", handleReturnToTab);
+        window.addEventListener("storage", handleStorage);
         checkSession();
+
+        return function () {
+            active = false;
+            window.removeEventListener("focus", handleReturnToTab);
+            document.removeEventListener("visibilitychange", handleReturnToTab);
+            window.removeEventListener("storage", handleStorage);
+        };
     }, []);
 
     function handleLogin(newUser) {
-        const normalizedUser = {
-            ...newUser,
-            role: typeof newUser.role === "string"
-                ? newUser.role.trim().toLowerCase()
-                : newUser.role
-        };
+        if (!isValidUser(newUser)) {
+            throw new Error("Unable to load your account. Please sign in again.");
+        }
+
+        const normalizedUser = normalizeUser(newUser);
+
+        sessionVersionRef.current += 1;
 
         localStorage.setItem(
             "user",
@@ -64,6 +191,7 @@ function App() {
         );
 
         setUser(normalizedUser);
+        setAuthPage("login");
     }
 
     function handleRegister(newUser) {
@@ -79,6 +207,7 @@ function App() {
             localStorage.removeItem("user");
             localStorage.removeItem("token");
 
+            sessionVersionRef.current += 1;
             setUser(null);
             setAuthPage("home");
         }
@@ -199,7 +328,7 @@ function App() {
     }
 
     return (
-        <ConfirmProvider>
+        <ConfirmProvider key={user.id}>
             {dashboard}
         </ConfirmProvider>
     );

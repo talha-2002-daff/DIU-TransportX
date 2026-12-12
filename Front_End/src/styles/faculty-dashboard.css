@@ -430,6 +430,7 @@
 }
 
 /* ---------- Home ---------- */
+.fac-trips,
 .fac-home,
 .fac-cta {
     margin-top: var(--tx-space-8);
@@ -550,6 +551,81 @@
 }
 
 /* ---------- Tablet ---------- */
+/* ---------- Today's trips (faculty trips endpoint) ---------- */
+.fac-trip-list {
+    display: grid;
+    gap: var(--tx-space-3);
+    margin: var(--tx-space-4) 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.fac-trip {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--tx-space-4);
+    padding: var(--tx-space-4);
+    border: 1px solid var(--tx-color-border);
+    border-radius: var(--tx-radius-md);
+    background: var(--tx-color-surface);
+}
+
+.fac-trip.is-completed {
+    background: var(--tx-color-bg);
+}
+
+.fac-trip-time {
+    display: grid;
+    gap: 2px;
+    padding-right: var(--tx-space-4);
+    border-right: 2px solid var(--tx-green-500);
+}
+
+.fac-trip.is-completed .fac-trip-time {
+    border-right-color: var(--tx-color-border);
+}
+
+.fac-trip-time strong {
+    font-family: var(--tx-font-heading);
+    font-size: var(--tx-text-xl);
+    font-weight: var(--tx-weight-extrabold);
+    line-height: 1.2;
+}
+
+.fac-trip.is-completed .fac-trip-time strong,
+.fac-trip-time span {
+    color: var(--tx-text-secondary);
+}
+
+.fac-trip-time span {
+    font-size: var(--tx-text-xs);
+    font-weight: var(--tx-weight-medium);
+}
+
+.fac-trip-main {
+    display: grid;
+    gap: var(--tx-space-1);
+    min-width: 0;
+}
+
+.fac-trip-main > strong {
+    font-size: var(--tx-text-sm);
+    font-weight: var(--tx-weight-bold);
+    overflow-wrap: anywhere;
+}
+
+.fac-trip-main > .fac-muted {
+    font-size: var(--tx-text-xs);
+}
+
+.fac-trip-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tx-space-2);
+    margin-top: var(--tx-space-1);
+}
+
 @media (max-width: 1100px) {
     .fac-service-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -612,6 +688,23 @@
 
     .fac-ticket-body {
         padding: var(--tx-space-4);
+    }
+
+    .fac-trip {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--tx-space-3);
+    }
+
+    .fac-trip-time {
+        display: flex;
+        align-items: baseline;
+        gap: var(--tx-space-2);
+        padding-right: 0;
+        border-right: 0;
+    }
+
+    .fac-trip .txd-btn {
+        width: 100%;
     }
 }
 
