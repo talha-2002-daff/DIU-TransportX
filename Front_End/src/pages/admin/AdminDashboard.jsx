@@ -1773,13 +1773,9 @@ function AdminDashboard({ user, onLogout }) {
 
                                                 <td>
                                                     <strong>
-                                                        {bus.availableStudentSeats ?? "—"}
+                                                        {bus.studentCapacity ?? "—"}
                                                     </strong>
-                                                    <p>
-                                                        available /{" "}
-                                                        {bus.studentCapacity ?? "—"}{" "}
-                                                        student seats
-                                                    </p>
+                                                    <p>student capacity</p>
                                                 </td>
 
                                                 <td>

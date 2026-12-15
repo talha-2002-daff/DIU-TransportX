@@ -70,6 +70,19 @@ async function assignDriver(req, res, next) {
             });
         }
 
+        const otherBus = await Bus.findOne({
+            _id: { $ne: bus._id },
+            assignedDriver: driver._id,
+            isActive: true
+        }).select("busNumber");
+
+        if (otherBus) {
+            return res.status(409).json({
+                success: false,
+                message: `This driver is already assigned to active bus ${otherBus.busNumber}. A driver can be assigned to only one active bus.`
+            });
+        }
+
         bus.assignedDriver = driver._id;
         await bus.save();
 

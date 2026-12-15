@@ -50,6 +50,7 @@ router.post(
 router.get(
     "/",
     authMiddleware,
+    roleMiddleware("admin"),
     getAllBuses
 );
 
@@ -140,6 +141,7 @@ router.patch(
 router.get(
     "/:id",
     authMiddleware,
+    roleMiddleware("admin"),
     getBusById
 );
 
