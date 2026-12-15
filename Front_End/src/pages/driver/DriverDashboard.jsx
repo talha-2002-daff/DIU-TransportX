@@ -558,14 +558,9 @@ function DriverDashboard({ user, onLogout }) {
         bus.studentCapacity ??
         Math.max(0, bus.totalSeats - (bus.reservedSeats || 0));
 
-    const studentOccupancy =
-        tripOccupancy?.studentOccupancy ??
-        bus.studentOccupancy ??
-        0;
+    const studentOccupancy = tripOccupancy?.studentOccupancy ?? "—";
 
-    const availableStudentSeats =
-        tripOccupancy?.availableStudentSeats ??
-        Math.max(0, studentCapacity - studentOccupancy);
+    const availableStudentSeats = tripOccupancy?.availableStudentSeats ?? "—";
 
     const selectedTrip = trips.find(function (trip) {
         return trip._id === selectedTripId;
@@ -1031,7 +1026,7 @@ function DriverDashboard({ user, onLogout }) {
                             />
                             <StatCard
                                 label="Faculty On Board"
-                                value={tripOccupancy?.facultyOccupancy ?? 0}
+                                value={tripOccupancy?.facultyOccupancy ?? "—"}
                             />
                             <StatCard
                                 label="Available Student Seats"
